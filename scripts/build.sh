@@ -13,12 +13,12 @@ Architecture: amd64
 Section: sound
 Priority: optional
 Maintainer: Fusion Studio Development <development@fusion.invalid>
-Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, ffmpeg (>= 7), ca-certificates, fonts-dejavu-core
+Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, ffmpeg (>= 7), libsdl2-2.0-0, ca-certificates, fonts-dejavu-core
 Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
 END
-install -m644 engine.py jobs.py acquisition.py manager.py fusion.py "$root/usr/share/fusion-studio/"
+install -m644 engine.py jobs.py transport.py acquisition.py manager.py fusion.py "$root/usr/share/fusion-studio/"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -sB /usr/share/fusion-studio/fusion.py' >"$root/usr/bin/fusion-studio"
 chmod 755 "$root/usr/bin/fusion-studio"
 install -Dm644 packaging/fusion-studio.desktop "$root/usr/share/applications/fusion-studio.desktop"

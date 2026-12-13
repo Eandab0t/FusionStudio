@@ -66,7 +66,7 @@ w.play()
 m.fmt.setCurrentText("mp3")
 m.enqueue(False)
 wait()
-assert w.player and w.player[0].poll() is None
+assert w.player and w.player.running and w.player.sent>0
 w.stop()
 m.clear()
 if os.environ.get("FUSION_TEST_WHEEL"):

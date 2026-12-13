@@ -232,7 +232,12 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100):
         d = size / speed
         if start + d <= seek or (stop is not None and start >= stop):
             continue
-        idx = args.count("-i")
+        if seek>start and not c["fx"] and speed==1 and pitch==1 and not c.get("transition"):
+            src+=seek-start
+            size-=seek-start
+            d=size
+            start=seek
+        idx = len(parts)
         args += SAFE + [
             "-ss",
             str(src),

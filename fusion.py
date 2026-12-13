@@ -5,6 +5,7 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from engine import *
 import jobs
+from transport import Playback, Output
 from manager import Manager
 
 colors = ["#66dcca", "#9f9aff", "#ffad81", "#78bafa", "#ed8bb8"]
@@ -443,7 +444,13 @@ class Studio(QMainWindow):
             QShortcut(QKeySequence(seq), self, activated=fn)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(40)
+        self.output=None
+        self.eco=False
+        self.looping=False
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.setInterval(20)
+        self.redraw=0
+        self.updateClock()
         self.refresh()
 
     def zoom(self, f):
@@ -514,6 +521,7 @@ class Studio(QMainWindow):
             box.blockSignals(True)
             box.setValue(val)
             box.blockSignals(False)
+        self.updateClock()
         self.tl.resizeGrid()
         self.lib.clear()
         for path in self.d["files"]:
@@ -1032,29 +1040,22 @@ class Studio(QMainWindow):
         )
 
     def stop(self, reset=True):
+        self.timer.stop()
         if self.player:
-            for p in self.player:
-                if p.poll() is None:
-                    p.terminate()
-            for p in self.player:
-                try:
-                    p.wait(0.25)
-                except sp.TimeoutExpired:
-                    p.kill()
-                    p.wait()
-            self.player = None
-            self.log.close()
-        if reset:
-            self.posn = 0
+            self.posn=self.player.position()
+            self.player.close()
+            self.player=None
+        if reset:self.posn=0
+        self.updateClock()
         self.tl.update()
 
-    def seek(self, t):
-        playing = bool(self.player)
+    def seek(self,t):
+        playing=bool(self.player)
         self.stop(False)
-        self.posn = t
+        self.posn=t
+        self.updateClock()
         self.tl.update()
-        if playing and t < self.total():
-            self.play()
+        if playing and t<self.total():self.play()
 
     def preview(self):
         it = self.lib.currentItem()
@@ -1077,55 +1078,38 @@ class Studio(QMainWindow):
                 self.posn = 0
         self.launch(self.audible())
 
-    def launch(self, cs):
-        args = graph(
-            cs,
-            self.d["master"],
-            self.posn,
-            self.bounds[1] if self.loop.isChecked() else None,
-        )
-        self.log = tempfile.TemporaryFile()
-        source = sp.Popen(args + ["-f", "s16le", "-"], stdout=sp.PIPE, stderr=self.log)
-        sink = sp.Popen(
-            [
-                "ffplay",
-                "-v",
-                "error",
-                "-nodisp",
-                "-autoexit",
-                "-f",
-                "s16le",
-                "-ar",
-                "44100",
-                "-ch_layout",
-                "stereo",
-                "-",
-            ],
-            stdin=source.stdout,
-            stderr=self.log,
-        )
-        source.stdout.close()
-        self.player = (sink, source)
-        self.started = time.monotonic() - self.posn
+    def launch(self,cs,until=None):
+        if not self.output:self.output=Output()
+        self.looping=self.loop.isChecked() and until is None
+        if self.looping:until=self.bounds[1]
+        self.player=Playback(self.output,cs,self.d["master"],self.posn,until,self.looping)
+        self.timer.start()
+
+    def updateClock(self):
+        self.clock.setText(clock(self.posn)+" / "+clock(self.total()))
 
     def tick(self):
-        if self.player:
-            self.posn = time.monotonic() - self.started
-            if self.follow:
-                self.scroll.ensureVisible(
-                    self.tl.x(self.posn), self.scroll.verticalScrollBar().value() + 60
-                )
-            if self.player[0].poll() is not None:
-                self.log.seek(0)
-                error = self.log.read().decode(errors="replace")
+        if not self.player:return
+        try:
+            if self.looping and not self.loop.isChecked():
+                pos=self.player.position()
+                self.stop(False);self.posn=pos;self.play();return
+            if not self.player.pump():
                 self.stop()
-                if error:
-                    self.msg.setText(error[:250])
-                elif self.loop.isChecked() and len(self.selected()) == 1:
-                    self.play()
-        self.clock.setText(clock(self.posn) + " / " + clock(self.total()))
-        if self.player:
-            self.tl.update()
+                if self.looping and len(self.selected())==1:self.play()
+                return
+            self.redraw+=1
+            if self.redraw%(5 if self.eco else 2):return
+            old=self.tl.x(self.posn)
+            self.posn=self.player.position()
+            x=self.tl.x(self.posn)
+            if self.follow:
+                self.scroll.ensureVisible(x,self.scroll.verticalScrollBar().value()+60)
+            self.updateClock()
+            for px in (x,old):self.tl.update(px-3,0,7,self.tl.height())
+        except Exception as exc:
+            self.stop()
+            self.msg.setText(str(exc)[:300])
 
     def ask(self, s):
         return QMessageBox.question(self, "Fusion Studio", s) == QMessageBox.Yes
@@ -1211,6 +1195,7 @@ class Studio(QMainWindow):
             return
         self.stop()
         self.recovery.unlink(missing_ok=True)
+        if self.output:self.output.close();self.output=None
         e.accept()
 
 
