@@ -2,14 +2,47 @@
 
 A local arrangement editor for Debian 13 amd64. Native Qt widgets, Python 3, NumPy and Debian FFmpeg. No login, external assistant or network needed to edit. GPL-3.0-only. This is an evaluation build. Keep backups. Use trusted local projects and media.
 
-## Install
+## Install or update on Debian 13 (amd64)
 
-From the directory containing the download, run:
+Paste this block into a terminal. It downloads the repository into a temporary directory, packages the Python app without compiling anything, and lets APT install the app and its dependencies.
 
-    sudo apt install ./fusion-studio_0.1.0-alpha2_amd64.deb
-    fusion-studio
+```bash
+(
+  set -e
+  sudo apt update
+  sudo apt install -y git ca-certificates
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  git clone --depth 1 https://github.com/Eandab0t/FusionStudio.git "$work/FusionStudio"
+  cd "$work/FusionStudio"
+  sh scripts/build.sh
+  sudo apt install -y ./*.deb
+)
+```
 
-After installation use the desktop launcher. Debian packages supply the runtime. On Wayland install qtwayland5 if missing or use XWayland. FFplay uses SDL's system audio device. If silent, check the active output and application volume. Remove with sudo apt remove fusion-studio. User projects, optional models and cache are retained.
+Already downloaded the Debian package? Run this instead from the folder containing the file.
+
+```bash
+sudo apt install ./fusion-studio_0.1.0-alpha2_amd64.deb
+```
+
+## Launch
+
+Open **Fusion Studio** from the desktop menu or run this as your normal user.
+
+```bash
+fusion-studio
+```
+
+## Uninstall
+
+Close Fusion Studio, then paste this command. Your projects, music, stems, optional models and cache stay in place.
+
+```bash
+sudo apt remove -y fusion-studio
+```
+
+On Wayland, install `qtwayland5` if needed or use XWayland. If playback is silent, check the system output and application volume.
 
 # Media acquisition and conversion · Alpha 2
 
