@@ -27,9 +27,9 @@ The Alpha 1 notes above are historical. The tagged Alpha 2 build adds the featur
 
 Tested on Debian 13 with synthetic sources only. A loopback HTTP server exercised real yt-dlp metadata and transfer, 404, truncated response, duplicate queue suppression, immediate cancellation and library import. A 120 BPM impulse signal was detected after downloading without altering existing timeline clip count. Explicit backing selection worked. Tested retry after a simulated conversion failure, simulated low space, malformed URL rejection, hostile title sanitization, absent downloader and missing Demucs diagnostics. Converted three-second video with tone to all nine formats, confirmed audio duration and video stream presence, bounded MP3 trim and sample rate, silence removal and collision preservation. Playback remained active with dummy audio during conversion. Shared subprocess cancellation was tested independently. No external platform, real device, thumbnail rendering, post-download Demucs inference, physical disk exhaustion or perceptual quality certification. Two-worker throughput and platform-specific extractors need further testing.
 
-## Private desktop review branch
+## Desktop and playback upgrade
 
-The [upgrade audit](docs/UPGRADE.md) supersedes the Alpha 1 transport, waveform, layout and test observations on this branch. This is an unreleased evaluation build. Verify on a real low-memory laptop and against annotated, authorized recordings before promotion.
+The [upgrade audit](docs/UPGRADE.md) supersedes the Alpha 1 transport, waveform, layout and test observations for current development builds. This is an evaluation build. Verify on a real low-memory laptop and against annotated, authorized recordings before promotion.
 
 ## Desktop workflow additions
 

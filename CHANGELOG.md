@@ -1,3 +1,11 @@
+# Unreleased changes on main
+
+- Native Qt workspace with a collapsible library, pinned timeline guides, a peak meter, and Eco mode.
+- Bounded SDL2 playback, faster seeking, and buffered short loops.
+- Beat-matched transitions, equal-power crossfades, and Camelot key display.
+- Sample Mode, clip-edge indicators, gain keyframes, and fade presets.
+- Optional downloader and CPU stem separator setup with project recovery after restart.
+
 # 0.1.0-alpha1
 First independent Debian evaluation package. Includes local import and analysis, arrangement, shared render and preview graph, effects, experimental Demucs adapter, project recovery, desktop entry and reproducible build scripts. See STATUS.md for evidence and limits.
 
