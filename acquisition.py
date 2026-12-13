@@ -72,9 +72,22 @@ def setup(cancel, report):
     return VERSION
 
 
-def process(args, cwd, cancel, report, progress=None, timeout=3600):
+def process(args, cwd, cancel, report, progress=None, timeout=3600, proxy=False):
     check(cancel)
     env = dict(PATH="/usr/bin:/bin", HOME=str(cwd), LANG="C.UTF-8", TMPDIR=str(cwd))
+    if proxy:
+        for name in (
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "no_proxy",
+            "SSL_CERT_FILE",
+            "REQUESTS_CA_BUNDLE",
+        ):
+            if name in os.environ:
+                env[name] = os.environ[name]
     with tempfile.TemporaryFile(dir=cwd) as err, sp.Popen(
         args,
         cwd=cwd,
@@ -408,3 +421,120 @@ def execute(source, remote, opt, cancel, report):
                 continue
             return dest
         raise ValueError("Too many filename collisions")
+
+
+STEMS = HOME / "cpu-separator"
+MODEL_NAME = "955717e8-8726e21a.th"
+
+
+def verified_file(url, dest, size, digest, cancel, report):
+    total = 0
+    sha = hashlib.sha256()
+    with urlopen(url, timeout=20) as response, dest.open("wb") as out:
+        while chunk := response.read(262144):
+            check(cancel)
+            total += len(chunk)
+            if total > size:
+                raise ValueError("Unexpected download size.")
+            sha.update(chunk)
+            out.write(chunk)
+            report(int(total * 100 / size), dest.name)
+    if total != size or sha.hexdigest() != digest:
+        raise ValueError("Optional tool integrity check failed.")
+
+
+def setup_separator(cancel, report):
+    HOME.mkdir(exist_ok=True, parents=True)
+    if STEMS.exists():
+        raise ValueError(
+            "The managed separator is already installed. Remove it before reinstalling."
+        )
+    if shutil.disk_usage(HOME).free < 2 * 1024**3:
+        raise ValueError("Free at least 2 GiB to stage the CPU separator.")
+    with tempfile.TemporaryDirectory(dir=HOME) as d:
+        stage = Path(d) / "separator"
+        py = stage / "venv/bin/python"
+        process(
+            ["/usr/bin/python3", "-m", "venv", "--without-pip", str(py.parents[1])],
+            d,
+            cancel,
+            report,
+        )
+        wheel = Path(d) / "pip-25.3-py3-none-any.whl"
+        verified_file(
+            "https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl",
+            wheel,
+            1778622,
+            "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd",
+            cancel,
+            report,
+        )
+        pip = [
+            str(py),
+            "-I",
+            "-c",
+            'import sys,runpy;sys.path.insert(0,sys.argv.pop(1));runpy.run_module("pip",run_name="__main__")',
+            str(wheel),
+            "--isolated",
+            "--disable-pip-version-check",
+            "install",
+            "--no-cache-dir",
+        ]
+        report(0, "Installing CPU-only PyTorch and audio runtime…")
+        process(
+            pip
+            + [
+                "--index-url",
+                "https://download.pytorch.org/whl/cpu",
+                "--only-binary=:all:",
+                "torch==2.8.0+cpu",
+                "torchaudio==2.8.0+cpu",
+            ],
+            d,
+            cancel,
+            report,
+            proxy=True,
+        )
+        report(0, "Installing Demucs…")
+        process(
+            pip
+            + [
+                "--index-url",
+                "https://pypi.org/simple",
+                "demucs==4.0.1",
+                "soundfile==0.13.1",
+            ],
+            d,
+            cancel,
+            report,
+            proxy=True,
+        )
+        models = stage / "models"
+        models.mkdir()
+        verified_file(
+            "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/" + MODEL_NAME,
+            models / MODEL_NAME,
+            84141911,
+            "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+            cancel,
+            report,
+        )
+        (models / "htdemucs.yaml").write_text("models: ['955717e8']\n")
+        process(
+            [str(py), "-I", "-c", "import demucs.separate, soundfile"],
+            d,
+            cancel,
+            report,
+        )
+        check(cancel)
+        stage.rename(STEMS)
+    return "CPU separator and verified model installed."
+
+
+def remove_optional(kind):
+    if kind == "remove-media":
+        WHEEL.unlink(missing_ok=True)
+    elif STEMS.exists():
+        with tempfile.TemporaryDirectory(dir=HOME) as d:
+            STEMS.rename(Path(d) / "separator")
+    return "Optional component removed. Projects and rendered stems were kept."

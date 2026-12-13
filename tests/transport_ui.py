@@ -104,6 +104,48 @@ assert w.player.running and w.player.position() > 3595
 w.stop()
 tail = sp.check_output(graph(w.audible(), seek=3598, stop=3600) + ["-f", "s16le", "-"])
 assert len(tail) == 2 * 44100 * 4 and any(tail)
+w.scroll.horizontalScrollBar().setValue(0)
+w.scroll.verticalScrollBar().setValue(0)
+w.sel = {w.d["clips"][0]["id"]}
+w.refresh()
+w.sampleMode()
+c = w.one()
+w.gainPreset(True)
+w.gainPreset(False)
+assert len(c["gain_points"]) == 3
+box = w.tl.rect(c)
+point = QPoint(box.right() - 2, box.top() + 26)
+assert w.tl.hit(point)[1] == "right"
+
+
+def drag(point, offset):
+    QTest.mousePress(w.tl, Qt.LeftButton, pos=point)
+    w.tl.mouseMoveEvent(
+        QMouseEvent(
+            QEvent.MouseMove,
+            QPointF(point + offset),
+            Qt.NoButton,
+            Qt.LeftButton,
+            Qt.NoModifier,
+        )
+    )
+    QTest.mouseRelease(w.tl, Qt.LeftButton, pos=point + offset)
+
+
+drag(point, QPoint(48, 0))
+assert c["length"] == 9 and c["sample"] == 8
+point = w.tl.keyPos(c, c["gain_points"][1])
+assert w.tl.hit(point)[1] == 1
+drag(point, QPoint(-8, 14))
+assert c["gain_points"][1][1] < 1
+w.back()
+assert w.one()["gain_points"][1][1] == 1
+from unittest.mock import patch
+
+with patch.object(QApplication, "quit"):
+    w.restart()
+assert w.relaunch[1] == "dirty" and w.recovery.exists()
+assert json.loads(w.recovery.read_text())["clips"][0]["sample"] == 8
 w.dirty = False
 w.close()
 print("Transport, transition, loop and small screens passed")

@@ -89,6 +89,8 @@ class Timeline(QWidget):
         self.setAcceptDrops(True)
         self.tiles = {}
         self.setAccessibleName("Mix timeline")
+        self.setMouseTracking(True)
+        self.hover = None
         self.setToolTip(
             "Click ruler to seek • Drag body to move • Drag edge to trim • Ctrl-click for multiple clips"
         )
@@ -115,6 +117,8 @@ class Timeline(QWidget):
         z = self.zoom
         data = m["peaks"]
         rev = "Reverse" in c["fx"]
+        sample = c.get("sample", 0)
+        phase = c.get("sample_phase", 0)
         step = 4 if self.w.eco else 2
         base = (
             c["path"],
@@ -123,6 +127,8 @@ class Timeline(QWidget):
             c["speed"],
             c["length"],
             rev,
+            sample,
+            phase,
             z,
             self.h,
             step,
@@ -137,7 +143,11 @@ class Timeline(QWidget):
                 span = max(1, math.ceil(step * 25 * c["speed"] / z))
                 for dx in range(tile * 256, min(box.width(), (tile + 1) * 256), step):
                     t = dx / z * c["speed"]
-                    a = int((c["src"] + (c["length"] - t if rev else t)) * 25)
+                    if sample:
+                        t = (t + phase) % sample
+                    a = int(
+                        (c["src"] + ((sample or c["length"]) - t if rev else t)) * 25
+                    )
                     if rev:
                         a = max(0, a - span)
                     peak = max(data[a : a + span] or [0])
@@ -206,6 +216,7 @@ class Timeline(QWidget):
                 ("★ " if c["id"] == w.d["back"] else "")
                 + (m["title"] if m else "Missing • " + Path(c["path"]).name)
                 + "   "
+                + ("  ↻ " if c.get("sample") else "")
                 + ", ".join(c["fx"]),
             )
             if m:
@@ -246,6 +257,19 @@ class Timeline(QWidget):
                 while t < min(end(c), r.right() / z):
                     p.drawLine(self.x(t), box.bottom(), self.x(t), box.bottom() - 6)
                     t += step
+            if c["id"] in w.sel and c.get("gain_points"):
+                points = [self.keyPos(c, point) for point in c["gain_points"]]
+                p.setPen(QPen(QColor("#FFCC79"), 2))
+                p.drawPolyline(QPolygon(points))
+                p.setBrush(QColor("#FFCC79"))
+                for point in points:
+                    p.drawEllipse(point, 4, 4)
+            if self.hover and self.hover[0] == c["id"]:
+                handle = self.hover[1]
+                if handle in ("left", "right"):
+                    x = box.left() + 2 if handle == "left" else box.right() - 2
+                    p.setPen(QPen(QColor("#FFCC79"), 3))
+                    p.drawLine(x, box.top() + 4, x, box.bottom() - 4)
             p.restore()
         # The scroll area repaints these strips after scrolling in either axis.
         p.fillRect(r.left(), top, r.width(), 42, QColor("#1D2027"))
@@ -290,6 +314,88 @@ class Timeline(QWidget):
             p.setPen(QColor("#BCAEFF"))
             p.drawText(left + 13, top + 26, "ARRANGEMENT")
 
+    def keyPos(self, clip, point):
+        box = self.rect(clip)
+        x, level = point
+        return QPoint(
+            box.left() + round(x * (box.width() - 1)),
+            box.bottom() - 8 - round(level * (box.height() - 30)),
+        )
+
+    def hit(self, point):
+        w = self.w
+        if (
+            point.x() < 142 + w.scroll.horizontalScrollBar().value()
+            or point.y() <= 42 + w.scroll.verticalScrollBar().value()
+        ):
+            return None, None
+        for clip in reversed(w.d["clips"]):
+            box = self.rect(clip)
+            if not box.contains(point):
+                continue
+            if clip["id"] in w.sel:
+                for index, key in enumerate(clip.get("gain_points", [])):
+                    if (point - self.keyPos(clip, key)).manhattanLength() <= 8:
+                        return clip, index
+            if point.x() - box.left() < min(8, box.width() / 3):
+                return clip, "left"
+            if box.right() - point.x() < min(8, box.width() / 3):
+                return clip, "right"
+            return clip, "move"
+        return None, None
+
+    def showHandle(self, clip, handle):
+        key = (clip["id"], handle) if clip else None
+        if key == self.hover:
+            return
+        self.hover = key
+        if clip:
+            text = {
+                "left": "Trim start",
+                "right": "Extend loop" if clip.get("sample") else "Trim end",
+                "move": "Move clip",
+            }.get(handle, "Move gain keyframe")
+            self.w.clipHint.setText(text)
+            self.setCursor(
+                Qt.SizeHorCursor if handle in ("left", "right") else Qt.SizeAllCursor
+            )
+        else:
+            self.unsetCursor()
+            self.w.clipHint.clear()
+        self.update()
+
+    def leaveEvent(self, event):
+        if not self.drag:
+            self.showHandle(None, None)
+        super().leaveEvent(event)
+
+    def contextMenuEvent(self, event):
+        clip, handle = self.hit(event.pos())
+        if clip and isinstance(handle, int):
+            menu = QMenu(self)
+            remove = menu.addAction("Delete gain keyframe")
+            if menu.exec_(event.globalPos()) is remove:
+                self.w.edit(
+                    lambda: clip.update(
+                        gain_points=[
+                            point
+                            for i, point in enumerate(clip["gain_points"])
+                            if i != handle
+                        ]
+                    )
+                )
+
+    def mouseDoubleClickEvent(self, event):
+        clip, handle = self.hit(event.pos())
+        if clip and handle == "move" and clip["id"] in self.w.sel:
+            box = self.rect(clip)
+            if event.y() >= box.top() + 23:
+                frac = (event.x() - box.left()) / max(1, box.width() - 1)
+                level = min(
+                    1, max(0, (box.bottom() - 8 - event.y()) / (box.height() - 30))
+                )
+                self.w.addGain(clip, frac, level)
+
     def lane(self, y):
         return min(15, max(0, (y - 42) // self.h))
 
@@ -307,32 +413,30 @@ class Timeline(QWidget):
 
     def mousePressEvent(self, e):
         w = self.w
+        if e.button() != Qt.LeftButton:
+            return
         if e.x() < 142 + w.scroll.horizontalScrollBar().value():
             if e.y() > 42 + w.scroll.verticalScrollBar().value():
                 return w.laneEdit(self.lane(e.y()))
             return
         if e.y() <= 42 + w.scroll.verticalScrollBar().value():
             return w.seek(max(0, (e.x() - 142) / self.zoom))
-        for c in reversed(w.d["clips"]):
-            b = self.rect(c)
-            if b.contains(e.pos()):
-                if e.modifiers() & Qt.ControlModifier:
-                    w.sel.symmetric_difference_update({c["id"]})
-                elif c["id"] not in w.sel:
-                    w.sel = {c["id"]}
-                w.refresh()
-                if c["id"] in w.sel:
-                    edge = (
-                        "left"
-                        if abs(b.left() - e.x()) < 6
-                        else "right" if abs(b.right() - e.x()) < 6 else ""
-                    )
-                    self.drag = (e.pos(), c["id"], edge, copy.deepcopy(w.d))
-                return
+        c, handle = self.hit(e.pos())
+        if c:
+            if e.modifiers() & Qt.ControlModifier:
+                w.sel.symmetric_difference_update({c["id"]})
+            elif c["id"] not in w.sel:
+                w.sel = {c["id"]}
+            w.refresh()
+            if c["id"] in w.sel:
+                self.drag = (e.pos(), c["id"], handle, copy.deepcopy(w.d))
+                self.showHandle(c, handle)
+            return
         w.seek(max(0, (e.x() - 142) / self.zoom))
 
     def mouseMoveEvent(self, e):
         if not self.drag:
+            self.showHandle(*self.hit(e.pos()))
             return
         pt, k, edge, old = self.drag
         w = self.w
@@ -347,7 +451,7 @@ class Timeline(QWidget):
         for c, a in zip(w.d["clips"], old["clips"]):
             if c["id"] not in w.sel:
                 continue
-            if not edge:
+            if edge == "move":
                 c.update(
                     start=max(0, a["start"] + dx), lane=min(15, max(0, a["lane"] + dy))
                 )
@@ -355,8 +459,31 @@ class Timeline(QWidget):
                 c.update(a)
                 if edge == "left" and 0.01 < dx < duration(a) - 0.01:
                     c.update(split(c, t + dx), id=k)
-                if edge == "right" and 0.01 < -dx < duration(a) - 0.01:
-                    split(c, t + dx)
+                if edge == "right":
+                    if a.get("sample"):
+                        available = max(
+                            0.02, min(86400 / a["speed"], 86400 - a["start"])
+                        )
+                        c["length"] = (
+                            max(0.02, min(available, duration(a) + dx)) * a["speed"]
+                        )
+                    elif 0.01 < -dx < duration(a) - 0.01:
+                        split(c, t + dx)
+                if isinstance(edge, int):
+                    points = [list(key) for key in a["gain_points"]]
+                    box = self.rect(a)
+                    lo = points[edge - 1][0] + 0.00001 if edge else 0
+                    hi = points[edge + 1][0] - 0.00001 if edge + 1 < len(points) else 1
+                    x, gain = points[edge]
+                    points[edge] = [
+                        min(
+                            hi, max(lo, x + (e.x() - pt.x()) / max(1, box.width() - 1))
+                        ),
+                        min(1, max(0, gain - (e.y() - pt.y()) / (box.height() - 30))),
+                    ]
+                    c["gain_points"] = points
+        if edge == "right" and base.get("sample"):
+            self.resizeGrid()
         self.update()
 
     def mouseReleaseEvent(self, e):
@@ -408,6 +535,7 @@ class Studio(QMainWindow):
                     ("Save as…", lambda: self.save(True)),
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
+                    ("Optional tools…", self.showTools),
                     ("Export…", self.export),
                 ],
             ),
@@ -452,18 +580,39 @@ class Studio(QMainWindow):
         self.libraryToggle.setChecked(True)
         bar.addWidget(self.libraryToggle)
         for text, fn in [
-            ("+ Import", self.pick),
-            ("Download Media", self.showMedia),
+            ("Import", self.pick),
+            ("Download", self.showMedia),
             ("Save", self.save),
-            ("Undo", self.back),
-            ("Redo", lambda: self.back(True)),
-            ("Split", self.cut),
-            ("Set backing", self.backing),
-            ("Sync", self.syncSelected),
-            ("Transition", self.transitionEditor),
-            ("Separate", self.stems),
         ]:
             bar.addWidget(button(text, fn))
+        for caption, entries in [
+            (
+                "Edit",
+                [
+                    ("Undo", self.back),
+                    ("Redo", lambda: self.back(True)),
+                    ("Split", self.cut),
+                    ("Toggle Sample Mode", self.sampleMode),
+                ],
+            ),
+            (
+                "Mix",
+                [
+                    ("Set backing", self.backing),
+                    ("Sync", self.syncSelected),
+                    ("Transition", self.transitionEditor),
+                    ("Separate", self.stems),
+                ],
+            ),
+        ]:
+            control = QToolButton()
+            control.setText(caption)
+            control.setPopupMode(QToolButton.InstantPopup)
+            menu = QMenu(control)
+            for label, handler in entries:
+                menu.addAction(label).triggered.connect(lambda _, fn=handler: fn())
+            control.setMenu(menu)
+            bar.addWidget(control)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
@@ -591,13 +740,15 @@ class Studio(QMainWindow):
         body.setChildrenCollapsible(False)
         body.setSizes([960, 342])
         body.setStretchFactor(0, 1)
+        self.clipHint = QLabel()
+        self.clipHint.setMinimumWidth(132)
         self.msg = QLabel("Import a backing track, then select Set backing.")
         self.msg.setWordWrap(True)
         self.msg.setMaximumHeight(52)
         self.msg.setTextFormat(Qt.PlainText)
         self.cancelBtn = button("Cancel job", lambda: self.cancel.set())
         self.cancelBtn.hide()
-        layout.addWidget(row(self.msg, self.cancelBtn))
+        layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn))
         self.progress.connect(self.msg.setText)
         self.done.connect(self.finish)
         for seq, fn in [
@@ -783,6 +934,39 @@ class Studio(QMainWindow):
             l.addStretch()
             return
         c = cs[0]
+        sample = QCheckBox("Sample Mode • repeat by dragging right")
+        sample.setChecked(bool(c.get("sample")))
+        sample.clicked.connect(lambda _: self.sampleMode())
+        add(sample)
+        if c.get("sample"):
+            max_duration = min(86400 / c["speed"], 86400 - c["start"])
+            add(
+                row(
+                    "Length (seconds)",
+                    spin(
+                        0.02,
+                        max(0.02, max_duration),
+                        duration(c),
+                        lambda value: self.edit(
+                            lambda: c.update(length=value * c["speed"])
+                        ),
+                        3,
+                    ),
+                )
+            )
+        automation = QToolButton()
+        automation.setText("Gain keyframes ▾")
+        automation.setPopupMode(QToolButton.InstantPopup)
+        preset = QMenu(automation)
+        preset.addAction("Add at playhead", self.gainAtCursor)
+        preset.addAction("Fade in • 1 second", lambda: self.gainPreset(True))
+        preset.addAction("Fade out • 1 second", lambda: self.gainPreset(False))
+        preset.addAction(
+            "Clear gain keyframes",
+            lambda: self.edit(lambda: c.pop("gain_points", None)),
+        )
+        automation.setMenu(preset)
+        add(automation)
 
         def put(**kw):
             self.edit(lambda: c.update(kw))
@@ -902,6 +1086,43 @@ class Studio(QMainWindow):
             )
         )
         l.addStretch()
+
+    def sampleMode(self):
+        c = self.one()
+
+        def change():
+            if c.get("sample"):
+                c["length"] = min(c["length"], c.pop("sample"))
+                c.pop("sample_phase", None)
+            else:
+                c["sample"] = min(30, 30 * c["speed"], c["length"])
+
+        self.edit(change)
+
+    def gainAtCursor(self):
+        c = self.one()
+        fraction = (self.posn - c["start"]) / duration(c)
+        if not 0 <= fraction <= 1:
+            raise ValueError("Place the playhead inside the selected clip.")
+        points = envelope(c)
+        gain = float(np.interp(fraction, *zip(*points))) if points else 1
+        self.addGain(c, fraction, gain)
+
+    def addGain(self, c, fraction, gain):
+        points = dict(envelope(c))
+        fraction = round(fraction, 5)
+        if len(points) >= 32 and fraction not in points:
+            raise ValueError("Use at most 32 gain keyframes.")
+        points[fraction] = gain
+        self.edit(lambda: c.update(gain_points=sorted(points.items())))
+
+    def gainPreset(self, fade_in):
+        c = self.one()
+        fraction = min(1, 1 / duration(c))
+        points = {0: 0 if fade_in else 1, 1: 1 if fade_in else 0}
+        if fraction < 1:
+            points[fraction if fade_in else 1 - fraction] = 1
+        self.edit(lambda: c.update(gain_points=sorted(points.items())))
 
     def downbeat(self):
         c = self.one()
@@ -1168,6 +1389,23 @@ class Studio(QMainWindow):
             return
         self.msg.setText("Done")
         self.callback(r)
+
+    def showTools(self):
+        self.showMedia()
+        self.manager.tabs.setCurrentIndex(2)
+
+    def restart(self):
+        if self.busy or self.manager.active():
+            raise ValueError("Finish active jobs before restarting.")
+        self.stop()
+        if self.dirty:
+            atomic(self.recovery, self.d)
+        self.relaunch = [
+            "--resume",
+            "dirty" if self.dirty else "saved",
+            str(self.path or ""),
+        ]
+        QApplication.instance().quit()
 
     def showMedia(self):
         self.manager.show()
@@ -1576,6 +1814,19 @@ if __name__ == "__main__":
 
     sys.excepthook = error
     w.show()
-    if w.recovery.exists() and w.ask("Recover unsaved session?"):
+    if len(sys.argv) == 4 and sys.argv[1] == "--resume":
+        if sys.argv[2] == "dirty":
+            w.load(w.recovery)
+            w.path = sys.argv[3] or None
+        elif sys.argv[3]:
+            w.load(sys.argv[3])
+    elif w.recovery.exists() and w.ask("Recover unsaved session?"):
         w.load(w.recovery)
-    sys.exit(a.exec_())
+    status = a.exec_()
+    if getattr(w, "relaunch", None):
+        instance.unlock()
+        os.execv(
+            sys.executable,
+            [sys.executable, "-sB", str(Path(__file__).resolve()), *w.relaunch],
+        )
+    sys.exit(status)

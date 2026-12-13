@@ -88,9 +88,17 @@ Exact URL or local file fingerprint plus output settings identify duplicates. Di
 7. Space plays or pauses. Save a .fusion project. Export to a new WAV, FLAC or MP3. Solo lanes to isolate them. Set the time bounds for a section. Existing output files are refused. Use a Linux filesystem supporting hard links. Output uses stereo with a sample limiter. Allow extra gain margin for lossy encoding.
 8. Ctrl+I/O/S import/open/save. Ctrl+Z/Y undo/redo. Ctrl+C/V copy/paste at playhead. Ctrl+D duplicate. Delete removes clips. Guide is available from the toolbar.
 
-## Optional experimental stem integration
+## Sample Mode and gain keyframes
 
-No model is bundled, fetched or silently installed. A missing setup produces a diagnostic. The adapter expects a trusted Demucs 4 CLI at ~/.local/share/fusion-studio/venv/bin/demucs and its local model repository at ~/.local/share/fusion-studio/models/ with htdemucs.yaml and matching signed-name .th files. See https://github.com/facebookresearch/demucs/tree/main/demucs/remote for the upstream layout. Only install weights you trust and are entitled to use. PyTorch checkpoints can execute code. No reference checkpoint was verified here. Code licensing does not establish model terms. The upstream is archived. Treat this as developer integration until real inference passes. Fast/Balanced/High request 0/1/3 shifts on CPU. No GPU or managed downloads yet.
+Select a clip and turn on **Sample Mode** in the inspector. The repeat starts at the clip's source in-point and uses up to 30 seconds. Trim the clip first to choose a shorter repeat. Drag its right edge to extend the repeat across the arrangement, or enter **Length (seconds)**. Turning Sample Mode off returns to one copy of the sample. Looping plays and exports from the same graph. Long spans use one repeat buffer rather than one decoder per repeat.
+
+In the inspector, **Gain keyframes** has Add at playhead, one-second fades, and Clear. Double-click below the title on a selected clip to place a point. Drag a point to change its position and level. Right-click a point to remove it. Levels range from silence to the clip's normal gain. The track header, hover cursor and status line distinguish moving, trimming, extending and editing gain. Fades replace the clip's current gain envelope. Quick Effects remain available for additional processing.
+
+## Optional tools
+
+Open **File → Optional tools** to install or remove the media downloader and CPU stem separator. These actions confirm the component and restart Fusion Studio on success. Saved projects reopen, and unsaved edits reopen through recovery. Finish active jobs before restarting. Downloaded files, generated stems and projects stay on disk.
+
+The managed separator downloads Demucs and CPU-only PyTorch into a private environment and verifies the 84 MB official HTDemucs checkpoint against a pinned SHA-256. Allow at least 2 GiB free for installation. Separation takes place locally and may use substantial CPU and memory. Start with Fast on a low-memory device. Existing manually configured Demucs installations remain usable. See the upstream [Demucs repository](https://github.com/facebookresearch/demucs).
 
 ## Files and recovery
 

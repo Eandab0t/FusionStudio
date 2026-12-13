@@ -30,3 +30,15 @@ Tested on Debian 13 with synthetic sources only. A loopback HTTP server exercise
 ## Private desktop review branch
 
 The [upgrade audit](docs/UPGRADE.md) supersedes the Alpha 1 transport, waveform, layout and test observations on this branch. This is an unreleased evaluation build. Verify on a real low-memory laptop and against annotated, authorized recordings before promotion.
+
+## Desktop workflow additions
+
+Sample Mode stores one source repeat and an optional phase. Clip Length extends the timeline without duplicating sources or decoders. Gain keyframes store normalized positions and linear amplitude. FFmpeg evaluates their envelope in 256-sample blocks. Split and trim remap the envelope and keep sample phase. Source repeat memory is bounded to 30 seconds of PCM per clip. Long effect-heavy seeks may still need preroll. Sample Mode and automation keys require the current editor to render accurately.
+
+The streamlined toolbar groups Edit and Mix controls while preserving the timeline height and splitters. The public DJ.Studio [sample handles](https://help.dj.studio/en/articles/8558662-samples) and [automation docs](https://help.dj.studio/en/articles/8213331-automation-editor-and-effect-blocks) informed the workflow. No binaries were decompiled.
+
+Debian 13 offscreen regression passed 22 tests with two optional remote-downloader cases skipped, and all three UI workflows. The matched Eco benchmark measured 154.7 MB process-tree RSS, 2.82% of one CPU and zero queue starvation in the five-second two-deck window. Warm startup was 249 ms, idle RSS 114.1 MB and idle CPU had no measured ticks. These are dummy-output measurements on the existing reference host. Dedicated Surface Pro 7 touchscreen, battery, sound and 4 GB testing remains open.
+
+The managed installer was exercised in a temporary profile. A CPU inference smoke test with the verified model and SoundFile WAV backend produced four three-second, 44.1 kHz stems from a synthetic tone. Fast took 7.01 seconds on the reference host and the largest child peaked at 1,066,624 KiB RSS. This validates output and confirms why separation remains opt-in. It does not grade musical isolation quality or long-song memory on a 4 GB Surface.
+
+The [1280×720 sample and keyframe capture](docs/bench/sample-mode.png) shows the clip after extending a short repeat. Removal was exercised against both real optional installations. Source audio and all five rendered outputs remained on disk. Restart recovery was checked through the Qt entry point with the quit call intercepted.

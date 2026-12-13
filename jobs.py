@@ -53,6 +53,32 @@ def export(path, args, options, total, cancel, report):
 def separate(path, mode, quality, cancel, report):
     repo = Path.home() / ".local/share/fusion-studio/models"
     exe = repo.parent / "venv/bin/demucs"
+    from acquisition import STEMS
+
+    managed = STEMS / "venv/bin/python"
+    cmd = [str(exe)]
+    if managed.is_file() and (STEMS / "models/htdemucs.yaml").is_file():
+        repo = STEMS / "models"
+        exe = managed
+        # The pinned official checkpoint uses these legacy Python types.
+        cmd = [
+            str(managed),
+            "-I",
+            "-c",
+            """
+import fractions
+import numpy
+from numpy._core.multiarray import scalar
+import torch
+from demucs.htdemucs import HTDemucs
+from demucs.separate import main
+with torch.serialization.safe_globals([
+    HTDemucs, fractions.Fraction, numpy.dtype,
+    (scalar, "numpy.core.multiarray.scalar"), numpy.dtypes.Float64DType,
+]):
+    main()
+""",
+        ]
     target = CACHE / "stems" / fingerprint(path) / quality
     names = ["vocals", "drums", "bass", "other"]
     picks = {
@@ -64,7 +90,7 @@ def separate(path, mode, quality, cancel, report):
     if not target.exists():
         if not exe.exists() or not (repo / "htdemucs.yaml").exists():
             raise ValueError(
-                f"Local Demucs is optional. Install it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
+                f"Open File → Optional tools to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as d:
@@ -74,7 +100,7 @@ def separate(path, mode, quality, cancel, report):
                     "env",
                     "OMP_NUM_THREADS=2",
                     "MKL_NUM_THREADS=2",
-                    str(exe),
+                    *cmd,
                     "--repo",
                     str(repo),
                     "-n",
