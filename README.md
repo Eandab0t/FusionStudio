@@ -1,2 +1,2 @@
-# FusionStudio
-A Linux timeline editor for mashups, beat sync, local media conversion and offline mixing.
+# Fusion Studio
+Offline mashup editor for Debian 13 amd64. GPL-3.0-only. Independent project.
