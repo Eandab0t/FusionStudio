@@ -3,7 +3,7 @@ from pathlib import Path
 from engine import CACHE, fingerprint
 
 
-def run(cmd, cancel, report, seconds=0):
+def run(cmd, cancel, report, seconds=0, read_summary=False):
     with tempfile.TemporaryFile() as err, sp.Popen(
         cmd, stdout=sp.PIPE, stderr=err, start_new_session=True
     ) as p:
@@ -25,7 +25,7 @@ def run(cmd, cancel, report, seconds=0):
             if seconds and line.startswith(b"out_time_us="):
                 try:
                     report(
-                        f"Export  {min(100,int(int(line.split(b'=')[1])/(10000*seconds)))}%"
+                        f"Progress  {min(100,int(int(line.split(b'=')[1])/(10000*seconds)))}%"
                     )
                 except ValueError:
                     pass
@@ -36,6 +36,30 @@ def run(cmd, cancel, report, seconds=0):
                 if cancel.is_set()
                 else err.read().decode(errors="replace")[-600:]
             )
+
+        if read_summary:
+            err.seek(max(0, err.tell() - 12000))
+            return err.read().decode(errors="replace")
+
+
+def mix_health(args, total, cancel, report):
+    import re
+
+    log = run(
+        args + ["-progress", "pipe:1", "-f", "null", "-"],
+        cancel,
+        report,
+        total,
+        read_summary=True,
+    )
+    if cancel.is_set():
+        raise ValueError("Cancelled")
+    summary = log.rsplit("Summary:", 1)[-1]
+    loudness = re.search(r"I:\s*(-?[0-9.]+) LUFS", summary)
+    peak = re.search(r"Peak:\s*(-?[0-9.]+|-inf) dBFS", summary)
+    if not loudness or not peak:
+        raise ValueError("FFmpeg did not return a loudness and true-peak summary.")
+    return float(loudness[1]), float(peak[1])
 
 
 def export(path, args, options, total, cancel, report):

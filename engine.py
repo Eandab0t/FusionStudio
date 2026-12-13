@@ -106,6 +106,70 @@ def transition(a, b, beats):
     return overlap
 
 
+def harmony(a, b):
+    left, right = camelot(a), camelot(b)
+    if "?" in (left, right):
+        return 1, "Key needs review"
+    x, y = int(left[:-1]), int(right[:-1])
+    if left == right or x == y or (left[-1] == right[-1] and (x - y) % 12 in (1, 11)):
+        return 0, "Compatible Camelot keys"
+    return 2, "Check key overlap"
+
+
+def automix(tracks, bpm, beats, optimize=True, start=0, lanes=(0, 1)):
+    """Return an editable arrangement and transition notes without changing inputs."""
+    bpm = number(bpm, 30, 300)
+    beats = int(number(beats, 1, 64))
+    if not 2 <= len(tracks) <= 100 or len({m["path"] for m in tracks}) != len(tracks):
+        raise ValueError("Select 2–100 different tracks.")
+    for media in tracks:
+        source = media["bpm"]
+        if not source or media["confidence"] < 0.25:
+            raise ValueError(
+                f"Weak beat estimate for {media['title']}. Check the grid before mixing."
+            )
+        rate = bpm / source
+        if not 0.85 <= rate <= 1.18:
+            raise ValueError(
+                f"{media['title']} needs a rate of {rate:.2f}×. Choose a closer tempo or omit it."
+            )
+        if media["duration"] / rate < max(2, (beats + 2) * 60 / bpm * 2):
+            raise ValueError(
+                f"{media['title']} is too short for this overlap. Reduce the beat count."
+            )
+    pending = list(tracks)
+    order = [pending.pop(0)]
+    while pending:
+        previous = order[-1]
+        index = (
+            min(
+                range(len(pending)),
+                key=lambda i: (
+                    harmony(previous["key"], pending[i]["key"])[0],
+                    abs(math.log(pending[i]["bpm"] / previous["bpm"])),
+                    i,
+                ),
+            )
+            if optimize
+            else 0
+        )
+        order.append(pending.pop(index))
+    clips, notes = [], []
+    for i, track in enumerate(order):
+        c = clip(track, lanes[i % 2], start)
+        c["speed"] = bpm / track["bpm"]
+        reason = "Opening track"
+        if clips:
+            overlap = transition(clips[-1], c, beats)
+            _, label = harmony(order[i - 1]["key"], track["key"])
+            reason = f"{label} · {overlap:.2f} s overlap"
+        clips.append(c)
+        notes.append(reason)
+    if end(clips[-1]) > 86400:
+        raise ValueError("This arrangement exceeds the 24-hour timeline.")
+    return clips, notes
+
+
 def analyze(file, force=False, cancel=None):
     p = str(Path(file).resolve())
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -296,7 +360,7 @@ def number(x, low, high):
     return x
 
 
-def graph(clips, master=0, seek=0, stop=None, rate=44100):
+def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
     args = FF.copy()
     parts = []
     labels = ""
@@ -397,9 +461,16 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100):
         labels += f"[c{i}]"
     if not parts:
         raise ValueError("No audible clips here. Rewind or check mute and solo.")
+    meter = ""
+    if measure:
+        if stop is not None:
+            meter = f",atrim=duration={number(stop-seek,.001,86400)}"
+        meter += ",ebur128=peak=true:framelog=verbose"
+    if measure:
+        args[args.index("-v") + 1] = "info"
     parts.append(
         labels
-        + f"amix=inputs={len(parts)}:normalize=0,volume={number(master,-80,12)}dB,alimiter=limit=0.96:level=0:latency=1[out]"
+        + f"amix=inputs={len(parts)}:normalize=0,volume={number(master,-80,12)}dB,alimiter=limit=0.96:level=0:latency=1{meter}[out]"
     )
     args += ["-filter_complex", ";".join(parts), "-map", "[out]", "-ar", str(rate)]
     if stop is not None:

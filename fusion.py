@@ -554,6 +554,9 @@ class Studio(QMainWindow):
             (
                 "&Mix",
                 [
+                    ("Automix selected library tracks…", self.autoMix),
+                    ("Tracklist…", self.tracklist),
+                    ("Check mix levels…", self.mixHealth),
                     ("Transition editor", self.transitionEditor),
                     ("Mark downbeat at cursor", self.downbeat),
                     ("Analyze", self.reanalyze),
@@ -664,6 +667,7 @@ class Studio(QMainWindow):
             row(
                 self.find,
                 button("Preview song", self.preview),
+                button("Automix…", self.autoMix),
                 button("Relink missing", self.relink),
                 QLabel("Drop audio onto a lane   •   Click lane name for mix controls"),
             )
@@ -1535,6 +1539,139 @@ class Studio(QMainWindow):
                 ready,
                 True,
             )
+
+    def autoMix(self):
+        paths = [
+            item.data(0, Qt.UserRole)
+            for index in range(self.lib.topLevelItemCount())
+            if (item := self.lib.topLevelItem(index)).isSelected()
+            and not item.isHidden()
+        ]
+        if not 2 <= len(paths) <= 100 or any(path not in self.media for path in paths):
+            raise ValueError("Select 2–100 analyzed tracks in the library.")
+        available = [
+            i
+            for i, lane in enumerate(self.d["lanes"])
+            if not lane["mute"] and not lane["solo"]
+        ]
+        if len(available) < 2 or any(lane["solo"] for lane in self.d["lanes"]):
+            raise ValueError("Clear solos and leave at least two lanes unmuted.")
+        tracks = [self.media[path] for path in paths]
+        configured = self.dialog(
+            "Automix • append an editable arrangement",
+            [
+                ("Order", ["Harmonic + tempo", "Library order"]),
+                (
+                    "Target BPM",
+                    (
+                        30,
+                        300,
+                        min(300, max(30, float(np.median([m["bpm"] for m in tracks])))),
+                        None,
+                        2,
+                    ),
+                ),
+                ("Overlap in beats", (1, 64, 8, None, 0)),
+            ],
+        )
+        if not configured:
+            return
+        order, tempo, beats = configured
+        empty = not self.d["clips"]
+        # Keep existing clips, settings and fades intact.
+        clips, notes = automix(
+            tracks,
+            tempo,
+            beats,
+            order != "Library order",
+            self.total(),
+            tuple(available[:2]),
+        )
+        preview = QDialog(self)
+        preview.setWindowTitle("Review Automix")
+        layout = QVBoxLayout(preview)
+        layout.addWidget(
+            QLabel(
+                f"{len(clips)} tracks • {tempo:g} BPM • {clock(end(clips[-1])-clips[0]['start'])} added"
+            )
+        )
+        info = QPlainTextEdit()
+        info.setReadOnly(True)
+        info.setPlainText(
+            "\n".join(
+                f"{clock(c['start'])}   {self.media[c['path']]['title']}  ·  {c['speed']:.3f}×\n     {reason}"
+                for c, reason in zip(clips, notes)
+            )
+        )
+        layout.addWidget(info)
+        buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Apply).clicked.connect(preview.accept)
+        buttons.rejected.connect(preview.reject)
+        layout.addWidget(buttons)
+        preview.resize(560, 410)
+        if not preview.exec_():
+            return
+
+        def apply():
+            self.d["clips"].extend(clips)
+            if empty:
+                self.d.update(bpm=tempo, back=clips[0]["id"])
+            self.sel = {clips[0]["id"]}
+
+        self.edit(apply)
+        self.msg.setText("Automix added. Audition the overlaps and adjust as needed.")
+
+    def tracklist(self):
+        clips = sorted(self.audible(), key=lambda clip: clip["start"])
+        if not clips:
+            raise ValueError("Add an audible clip first.")
+        lines = []
+        for pos, clip in enumerate(clips, 1):
+            m = self.media[clip["path"]]
+            title = f"{m['artist']} – {m['title']}" if m["artist"] else m["title"]
+            lines.append(f"{clock(clip['start'])}   {pos}. {title}")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Tracklist • audible clips")
+        layout = QVBoxLayout(dialog)
+        contents = QPlainTextEdit("\n".join(lines))
+        contents.setReadOnly(True)
+        layout.addWidget(contents)
+        layout.addWidget(
+            button(
+                "Copy tracklist",
+                lambda: QApplication.clipboard().setText(contents.toPlainText()),
+            )
+        )
+        dialog.resize(550, 380)
+        dialog.exec_()
+
+    def mixHealth(self):
+        clips = self.audible()
+        total = max(map(end, clips), default=0)
+        if not total:
+            raise ValueError("Add an audible clip first.")
+        args = graph(clips, self.d["master"], stop=total, measure=True)
+
+        def complete(levels):
+            loudness, peak = levels
+            note = (
+                "True peak above −1 dBTP. Consider lowering master gain and measuring again."
+                if peak > -1
+                else "True peak is at or below −1 dBTP."
+            )
+            QMessageBox.information(
+                self,
+                "Rendered mix levels",
+                f"{loudness:.1f} LUFS integrated\n{peak:.1f} dBTP\n\n{note}\n"
+                "Measured after the limiter and before encoding.",
+            )
+
+        self.job(
+            lambda: jobs.mix_health(args, total, self.cancel, self.progress.emit),
+            complete,
+            True,
+        )
+        self.msg.setText("Analyzing rendered mix…")
 
     def audible(self):
         lanes = self.d["lanes"]

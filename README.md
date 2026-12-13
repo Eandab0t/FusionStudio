@@ -41,6 +41,14 @@ Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
 **Eco** reduces timeline redraw frequency and limits media workers. **Library** collapses the browser when you need more timeline space.
 
+## Draft a mix automatically
+
+Select 2–100 analyzed tracks in the library and click **Automix**. Set a target BPM and overlap in beats. Keep library order or rank subsequent tracks by Camelot compatibility and tempo. The first selected row in library order stays first. Review the draft's timing and rates, then apply it as editable clips with a single undo. Fusion Studio appends the draft after existing material. If the starting track needs a different position, change the library sort or arrange manually.
+
+Automix uses whole tracks and estimated steady beats. It asks you to choose a closer tempo or omit tracks that need a large stretch, and flags unknown or incompatible keys in the review. Tracks with weak beat estimates need manual arrangement. Listen to each generated transition before export.
+
+**Mix → Check mix levels** renders an offline analysis of audible lanes and reports integrated LUFS and true peak after limiting. It leaves project gain and files as they are. **Mix → Tracklist** creates a copyable list of audible clip start times.
+
 ## Optional tools
 
 Open **File → Optional tools** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
