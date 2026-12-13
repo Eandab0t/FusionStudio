@@ -31,7 +31,7 @@ def fingerprint(p):
     if not Path(p).is_file():
         raise ValueError("Missing local audio file")
     s = Path(p).stat()
-    return hashlib.sha256(f"v2:{p}:{s.st_size}:{s.st_mtime_ns}".encode()).hexdigest()
+    return hashlib.sha256(f"v3:{p}:{s.st_size}:{s.st_mtime_ns}".encode()).hexdigest()
 
 
 def rhythm(env):
@@ -60,18 +60,68 @@ def rhythm(env):
     return float(bpm), float(offset), round(float(ac[i]), 2)
 
 
+def prune_cache(limit=128 * 1024 * 1024):
+    # Only analysis cache entries. Never evict projects or stems.
+    entries = []
+    for f in CACHE.glob("*.json"):
+        if len(f.stem) != 64 or any(x not in "0123456789abcdef" for x in f.stem):
+            continue
+        try:
+            stat = f.stat()
+            entries.append((stat.st_mtime_ns, f, stat.st_size))
+        except FileNotFoundError:
+            continue
+    for _, path, size in sorted(entries, reverse=True):
+        limit -= size
+        if limit < 0:
+            path.unlink(missing_ok=True)
+
+
+def camelot(key):
+    if key not in NOTES:
+        return "?"
+    i = NOTES.index(key)
+    return str(((7 * i + (7 if i < 12 else 4)) % 12) + 1) + ("B" if i < 12 else "A")
+
+
+def transition(a, b, beats):
+    """Place B while preserving A. Both pulse grids agree throughout the overlap."""
+    tempo = a["bpm"] * a["speed"]
+    if not tempo or not b["bpm"]:
+        raise ValueError("Correct both source tempos first.")
+    if "Reverse" in a["fx"] or "Reverse" in b["fx"]:
+        raise ValueError(
+            "Reverse changes beat phase. Use forward clips for beat matching."
+        )
+    step = 60 / tempo
+    speed = number(tempo / b["bpm"], 0.05, 20)
+    target = end(a) - beats * step
+    base = anchor(a) - (b["offset"] - b["src"]) / speed
+    start = base + round((target - base) / step) * step
+    overlap = end(a) - start
+    if start < a["start"] or overlap <= 0 or overlap > b["length"] / speed:
+        raise ValueError("Use fewer beats or longer clips.")
+    a["mix_out"] = overlap
+    b.update(start=start, speed=speed, lock=True, sync=False, mix_in=overlap)
+    return overlap
+
+
 def analyze(file, force=False, cancel=None):
     p = str(Path(file).resolve())
     CACHE.mkdir(parents=True, exist_ok=True)
     dest = CACHE / (fingerprint(p) + ".json")
     if dest.exists() and not force:
-        return json.loads(dest.read_text())
+        try:
+            return json.loads(dest.read_text())
+        except (OSError, ValueError):
+            pass
     info = json.loads(
         sp.check_output(
             ["ffprobe", "-v", "error", *SAFE, "-show_format", "-of", "json", p]
         )
     )["format"]
     tags = {k.lower(): v for k, v in info.get("tags", {}).items()}
+    window = np.hanning(4096)
     env = []
     chroma = np.zeros(12)
     samples = 0
@@ -90,7 +140,7 @@ def analyze(file, force=False, cancel=None):
             samples += len(y)
             env.extend(np.abs(y[: len(y) // 120 * 120].reshape(-1, 120)).max(axis=1))
             for j in range(0, len(y) - 4095, 8192):
-                power = abs(np.fft.rfft(y[j : j + 4096] * np.hanning(4096)))[mask] ** 2
+                power = abs(np.fft.rfft(y[j : j + 4096] * window))[mask] ** 2
                 chroma += np.bincount(bins, weights=power, minlength=12) / max(
                     1e-7, power.sum()
                 )
@@ -103,7 +153,7 @@ def analyze(file, force=False, cancel=None):
     ]
     scores = (
         [np.corrcoef(chroma, np.roll(t, i))[0, 1] for t in profiles for i in range(12)]
-        if chroma.std() > 1e-6
+        if chroma.std() > 1e-6 and np.count_nonzero(chroma > chroma.max() * 0.06) >= 3
         else []
     )
     key = NOTES[np.argmax(scores)] if scores and max(scores) > 0.45 else "?"
@@ -124,6 +174,7 @@ def analyze(file, force=False, cancel=None):
         peaks=peaks,
     )
     atomic(dest, data)
+    prune_cache()
     return data
 
 
@@ -168,6 +219,8 @@ def split(c, t):
     else:
         b["src"] += n
     c["length"] = n
+    c.pop("mix_out", None)
+    b.pop("mix_in", None)
     return b
 
 
@@ -232,11 +285,17 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100):
         d = size / speed
         if start + d <= seek or (stop is not None and start >= stop):
             continue
-        if seek>start and not c["fx"] and speed==1 and pitch==1 and not c.get("transition"):
-            src+=seek-start
-            size-=seek-start
-            d=size
-            start=seek
+        if (
+            seek > start
+            and not c["fx"]
+            and speed == 1
+            and pitch == 1
+            and not (c.get("mix_in") or c.get("mix_out"))
+        ):
+            src += seek - start
+            size -= seek - start
+            d = size
+            start = seek
         idx = len(parts)
         args += SAFE + [
             "-ss",
@@ -259,6 +318,11 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100):
             )
             for k in c["fx"]
         ]
+        for side in ("in", "out"):
+            fade = min(d, number(c.get("mix_" + side, 0), 0, 86400))
+            if fade:
+                begin = 0 if side == "in" else d - fade
+                chain.append(f"afade=t={side}:st={begin}:d={fade}:curve=qsin")
         chain += [
             f"atrim=start={max(0,seek-start)}:end={d}",
             "asetpts=PTS-STARTPTS",

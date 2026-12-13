@@ -1,6 +1,6 @@
 """Modeless media manager. All widgets and project changes stay on Qt's thread."""
 
-import json, threading, hashlib, subprocess, shutil
+import json, threading, hashlib, subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 from PyQt5.QtWidgets import *
@@ -97,8 +97,6 @@ class Manager(QDialog):
         self.pool.setMaxThreadCount(2)
         self.jobs = {}
         self.history = []
-        self.streamURL = None
-        self.local = []
         self.updateJob.connect(self.progress)
         self.endJob.connect(self.finish)
         outer = QVBoxLayout(self)
@@ -317,7 +315,6 @@ class Manager(QDialog):
     def resetDetails(self):
         if self.sender() is self.urls:
             self.authorized.setChecked(False)
-        self.streamURL = None
         self.stream.clear()
         self.stream.addItem("Automatic stream")
         self.pic.clear()
@@ -352,7 +349,6 @@ class Manager(QDialog):
             return
         info, thumb = value
         self.resetDetails()
-        self.streamURL = src
         self.summary.setText(
             str(info.get("title", "Media"))[:120]
             + "   •   "

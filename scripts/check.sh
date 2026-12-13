@@ -15,3 +15,4 @@ fi
 /usr/bin/python3 -m unittest discover -s tests -v
 /usr/bin/python3 tests/desktop.py
 /usr/bin/python3 tests/media_desktop.py
+/usr/bin/python3 tests/transport_ui.py

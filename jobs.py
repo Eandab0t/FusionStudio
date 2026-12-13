@@ -1,6 +1,6 @@
-import os, shutil, subprocess as sp, tempfile, threading
+import os, subprocess as sp, tempfile, threading
 from pathlib import Path
-from engine import CACHE, fingerprint, graph
+from engine import CACHE, fingerprint
 
 
 def run(cmd, cancel, report, seconds=0):
