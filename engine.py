@@ -8,7 +8,12 @@ CACHE = Path.home() / ".cache/fusion-studio"
 KEYS = "C C# D Eb E F F# G Ab A Bb B".split()
 NOTES = [k + s for s in ("", "m") for k in KEYS]
 FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "2"]
-SAFE = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mp3,wav,flac,ogg"]
+SAFE = [
+    "-protocol_whitelist",
+    "file,pipe",
+    "-format_whitelist",
+    "mp3,wav,flac,ogg,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,aac,avi,mpeg,mpegts",
+]
 
 
 def uid():

@@ -5,6 +5,7 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from engine import *
 import jobs
+from manager import Manager
 
 colors = ["#66dcca", "#9f9aff", "#ffad81", "#78bafa", "#ed8bb8"]
 
@@ -309,13 +310,16 @@ class Studio(QMainWindow):
         def tools(items):
             return row(*[button(s, f) for s, f in items])
 
+        self.session = uid()
+        self.manager = Manager(self)
         bar = tools(
             [
-                ("FUSION   /   New", self.new),
+                ("New", self.new),
                 ("Open", self.open),
                 ("Save", self.save),
                 ("Save as", lambda: self.save(True)),
                 ("+ Import", self.pick),
+                ("Download Media", self.showMedia),
                 ("Analyze", self.reanalyze),
                 ("Set backing", self.backing),
                 ("Sync", self.syncSelected),
@@ -330,7 +334,7 @@ class Studio(QMainWindow):
         )
         bar.setStyleSheet("QPushButton{font-size:9pt;padding:5px 4px}")
         for b in bar.findChildren(QPushButton):
-            if b.text() in ("+ Import", "Sync", "Export"):
+            if b.text() in ("Download Media", "Sync", "Export"):
                 b.setObjectName("hot")
         layout.addWidget(bar)
         self.lib = Library()
@@ -845,13 +849,18 @@ class Studio(QMainWindow):
         self.msg.setText("Done")
         self.callback(r)
 
+    def showMedia(self):
+        self.manager.show()
+        self.manager.raise_()
+        self.manager.activateWindow()
+
     def pick(self):
         self.add(
             QFileDialog.getOpenFileNames(
                 self,
                 "Import audio",
                 "",
-                "Audio (*.wav *.mp3 *.ogg *.flac *.WAV *.MP3 *.OGG *.FLAC)",
+                "Audio (*.wav *.mp3 *.ogg *.flac *.m4a *.opus *.mp4 *.mkv *.webm *.WAV *.MP3 *.OGG *.FLAC)",
             )[0]
         )
 
@@ -1175,6 +1184,7 @@ class Studio(QMainWindow):
                 raise ValueError("Bad clip")
             graph([c])
         self.stop()
+        self.session = uid()
         self.d = d
         self.media = {}
         self.undo = []
@@ -1191,6 +1201,11 @@ class Studio(QMainWindow):
         self.add(d["files"], mode="load")
 
     def closeEvent(self, e):
+        if self.manager.active():
+            e.ignore()
+            self.showMedia()
+            self.manager.note.setText("Finish or cancel media jobs before quitting.")
+            return
         if not self.ready():
             e.ignore()
             return

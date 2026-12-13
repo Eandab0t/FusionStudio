@@ -16,3 +16,6 @@ Fusion Studio 0.1 alpha is independent GPL-3.0-only software. See LICENSE. Sourc
 |Optional Demucs CLI|MIT for source, no checkpoint license assumed|https://github.com/facebookresearch/demucs/blob/main/LICENSE|
 
 See /usr/share/doc/<package>/copyright on the target for exact Debian build terms and transitive dependencies. dpkg-deb is a GPL build tool. CI uses actions/checkout and actions/upload-artifact under MIT. FFT-based analysis uses the published Krumhansl–Kessler key profiles (Krumhansl, Cognitive Foundations of Musical Pitch, 1990). No third-party inference runtime is packaged. Verify each model, training provenance and permitted uses separately before adding any download or redistribution feature.
+
+## Alpha 2 media tools
+Optional yt-dlp 2026.12.12 PyPI wheel, Unlicense per package metadata. https://pypi.org/project/yt-dlp/2026.12.12/ . Downloaded on request, not bundled. SHA-256 76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974. Conversion uses Debian FFmpeg including system encoders x264 (GPL), libvpx (BSD), Vorbis and Opus (BSD-style), native AAC, FLAC and PCM. See Debian package notices for exact build terms. No gallery-dl or graphical downloader source included.

@@ -1,4 +1,4 @@
-# Fusion Studio · 0.1 alpha 1
+# Fusion Studio · 0.1 alpha 2
 
 A local arrangement editor for Debian 13 amd64. Native Qt widgets, Python 3, NumPy and Debian FFmpeg. No login, external assistant or network needed to edit. GPL-3.0-only. This is an evaluation build. Keep backups. Use trusted local projects and media.
 
@@ -6,10 +6,34 @@ A local arrangement editor for Debian 13 amd64. Native Qt widgets, Python 3, Num
 
 From the directory containing the download, run:
 
-    sudo apt install ./fusion-studio_0.1.0-alpha1_amd64.deb
+    sudo apt install ./fusion-studio_0.1.0-alpha2_amd64.deb
     fusion-studio
 
 After installation use the desktop launcher. Debian packages supply the runtime. On Wayland install qtwayland5 if missing or use XWayland. FFplay uses SDL's system audio device. If silent, check the active output and application volume. Remove with sudo apt remove fusion-studio. User projects, optional models and cache are retained.
+
+# Media acquisition and conversion · Alpha 2
+
+## Getting started
+
+Choose Download Media on the toolbar. For conversion only, go directly to Convert local files. It works offline without yt-dlp. To enable downloads open Tools, review the version and approve Install / repair verified downloader. A 3.2 MB wheel is downloaded from PyPI into your user profile. No pip or root is required. The button repairs the version pinned to this build. New pins ship with reviewed application updates. Debian supplies FFmpeg, FFprobe and FFplay. Tools shows versions and flags missing dependencies. Repair these via the Debian package manager.
+
+### Download
+
+1. Paste one trusted HTTP(S) media link per line. Prefer HTTPS. Confirm you have permission and that the platform permits downloading. Changing the links resets confirmation. No login, cookie import, DRM bypass, playlist crawling or live recording is provided.
+2. For a single link, Get details requests its title, duration, available streams and an optional HTTPS thumbnail. Some direct files provide very little information. A missing thumbnail is harmless. A specific stream overrides the automatic video height limit. Use Automatic stream to let yt-dlp choose audio or video plus sound.
+3. Choose Audio only or Video + audio. Select a container and destination. Auto rate and bitrate allow compatible streams to be copied. FLAC avoids another lossy audio encode but cannot restore discarded detail. WAV uses 24-bit PCM when re-encoding. MP3, M4A, OGG and Opus normally use LAME, AAC, Vorbis and Opus. MP4 and MKV normally encode H.264, WebM uses VP9. Incompatible streams are converted. Leave space for source and output.
+4. Queue download. The manager starts two background tasks by default. Choose 1–4 workers. Details, media operations and auto-analysis share this limit. Rows show status, estimated stage progress, and download speed, ETA and size when reported. For merged formats the estimate may restart between streams. Cancel signals the worker and stops the active subprocess. A blocked setup request or thumbnail read may take until timeout. Retry failed or cancelled jobs during the same session.
+5. Auto-import + analyze places completed media in the current library without adding clips. When disabled use Library + analyze. Timeline explicitly adds a clip at zero. Set backing adds a new clip and adopts its tempo if known. Use this once instead of Timeline to avoid duplicate placement. Vocals, Instrumental and Four stems require the optional local Demucs setup described in the README. These actions use Balanced and return results to the library. Open folder reveals the file directory. Closing the panel leaves jobs running. Finish or cancel before quitting Fusion Studio.
+
+### Convert or import a section
+
+Choose local files in the converter. Batch settings apply to all items. From and To are seconds into the source, with zero in To meaning end. Choose an output folder, set metadata if needed, then Queue conversion. Auto-import analyzes only the rendered portion. Use Timeline to place it explicitly. For web links the full input is acquired first. Trimming, resampling and filters require decoding. Audio bitrate does not affect lossless formats. Opus output accepts Auto or 48 kHz. Normalize targets −16 LUFS using one-pass loudnorm, not a guaranteed two-pass measurement. Shorten silence is audio-only and can change musical timing. It detects quiet sections near −50 dB. Leave it off for beat-sensitive edits. Output names gain numbered suffixes on collision. Originals are never replaced.
+
+### Storage, privacy and limits
+
+The last 100 successes keep local paths and hashed job identities in ~/.local/share/fusion-studio/media-history.json. Clear history forgets these without deleting media. URLs are held in process memory for session retry, visible to local process inspection during requests, and not stored as URL fields in history. Downloads contact the source, its redirects, CDNs and possibly a thumbnail host. Setup contacts files.pythonhosted.org. No Fusion Studio telemetry, account or cloud processing. Local conversion and subsequent editing need no network. Only use trusted links. The worker is process-isolated, not a network sandbox. URLs and redirects could reach internal hosts. Do not expose this as a public service.
+
+Exact URL or local file fingerprint plus output settings identify duplicates. Different URLs for identical content can evade this. Network availability, extractor support, rate limits and system runtimes vary. YouTube and Shorts may need extra supported JavaScript runtimes and yt-dlp-ejs. These are not bundled. SoundCloud, Internet Archive and other supported sites are candidates, not certified integrations. Use an authorized direct file if the source offers one. Playlist expansion is deliberately disabled. Video requires sound. Default output is ~/Downloads/Fusion Studio on a filesystem supporting hard links. The free-space preflight checks 32 MiB, not the final required size. On failure temporary files are cleaned during normal unwinding. A hard crash may leave a hidden .fusion-* staging directory.
 
 ## First mix
 

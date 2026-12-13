@@ -6,6 +6,12 @@ export PYTHONDONTWRITEBYTECODE=1
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 export HOME="$temp" XDG_RUNTIME_DIR="$temp"
+if [ -n "${FUSION_TEST_WHEEL:-}" ]; then
+    mkdir -p "$HOME/.local/share/fusion-studio"
+    cp "$FUSION_TEST_WHEEL" "$HOME/.local/share/fusion-studio/yt-dlp-2026.12.12.whl"
+    /usr/bin/python3 -c 'import acquisition as a; assert a.installed()'
+fi
 ./tests/baseline.sh
 /usr/bin/python3 -m unittest discover -s tests -v
 /usr/bin/python3 tests/desktop.py
+/usr/bin/python3 tests/media_desktop.py

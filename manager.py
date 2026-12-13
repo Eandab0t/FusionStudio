@@ -1,0 +1,613 @@
+"""Modeless media manager. All widgets and project changes stay on Qt's thread."""
+
+import json, threading, hashlib, subprocess, shutil
+from pathlib import Path
+from urllib.parse import urlsplit
+from PyQt5.QtWidgets import *
+from PyQt5.QtCore import *
+from PyQt5.QtGui import QDesktopServices, QPixmap, QImageReader
+import acquisition as backend
+from engine import analyze, atomic, clip, uid, fingerprint
+
+
+def btn(label, fn):
+    b = QPushButton(label)
+    b.setAutoDefault(False)
+    b.clicked.connect(lambda: fn())
+    return b
+
+
+def row(*widgets):
+    box = QHBoxLayout()
+    for w in widgets:
+        box.addWidget(QLabel(w) if isinstance(w, str) else w)
+    return box
+
+
+def combo(*items):
+    w = QComboBox()
+    w.addItems(items)
+    return w
+
+
+def seconds():
+    w = QDoubleSpinBox()
+    w.setRange(0, 86400)
+    w.setDecimals(3)
+    return w
+
+
+def placeholder(s):
+    w = QLineEdit()
+    w.setPlaceholderText(s)
+    return w
+
+
+def identity(source, remote, opt):
+    key = source if remote else fingerprint(source)
+    return hashlib.sha256(json.dumps([key, opt], sort_keys=True).encode()).hexdigest()
+
+
+class Worker(QRunnable):
+    def __init__(self, m, j):
+        super().__init__()
+        self.m = m
+        self.j = j
+
+    def run(self):
+        m = self.m
+        j = self.j
+        k = j["id"]
+        ev = j["cancel"]
+
+        def report(p, s):
+            m.updateJob.emit(k, int(p), s)
+
+        try:
+            backend.check(ev)
+            report(0, "Running")
+            if j["type"] == "install":
+                value = backend.setup(ev, report)
+            elif j["type"] == "info":
+                info = backend.inspect_url(j["src"], ev, report)
+                try:
+                    data = backend.thumbnail(info)
+                except Exception:
+                    data = b""
+                value = (info, data)
+            elif j["type"] == "inspect":
+                value = analyze(j["src"], cancel=ev)
+            else:
+                value = backend.execute(j["src"], j["remote"], j["opt"], ev, report)
+            m.endJob.emit(k, value)
+        except Exception as exc:
+            m.endJob.emit(k, exc)
+
+
+class Manager(QDialog):
+    updateJob = pyqtSignal(str, int, str)
+    endJob = pyqtSignal(str, object)
+
+    def __init__(self, w):
+        super().__init__(w)
+        self.w = w
+        self.setWindowTitle("Fusion Studio   /   Media")
+        self.resize(1070, 720)
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(2)
+        self.jobs = {}
+        self.history = []
+        self.streamURL = None
+        self.local = []
+        self.updateJob.connect(self.progress)
+        self.endJob.connect(self.finish)
+        outer = QVBoxLayout(self)
+        tabs = QTabWidget()
+        outer.addWidget(tabs)
+
+        def page(name):
+            panel = QWidget()
+            tabs.addTab(panel, name)
+            return QVBoxLayout(panel)
+
+        dl = page("Download Media")
+        local = page("Convert local files")
+        tools = page("Tools")
+        self.urls = QPlainTextEdit()
+        self.urls.setPlaceholderText(
+            "One permitted HTTP(S) media URL per line • individual items only"
+        )
+        self.urls.setMaximumHeight(66)
+        self.urls.textChanged.connect(self.resetDetails)
+        dl.addWidget(self.urls)
+        self.authorized = QCheckBox(
+            "I have permission to download and use this material under the source terms."
+        )
+        dl.addWidget(self.authorized)
+        self.quality = combo("Best available", "1080p", "720p", "480p", "360p")
+        self.stream = combo("Automatic stream")
+        self.stream.setMaximumWidth(270)
+        dl.addLayout(
+            row(
+                btn("Get details", self.details),
+                "Video limit",
+                self.quality,
+                self.stream,
+                btn("Queue download", lambda: self.enqueue(True)),
+            )
+        )
+        self.pic = QLabel()
+        self.pic.setFixedSize(100, 52)
+        self.summary = QLabel()
+        self.summary.setTextFormat(Qt.PlainText)
+        self.summary.setWordWrap(True)
+        dl.addLayout(row(self.pic, self.summary))
+        self.resetDetails()
+        self.files = QListWidget()
+        self.files.setMaximumHeight(110)
+        local.addWidget(self.files)
+        local.addLayout(
+            row(
+                btn("Choose files…", self.browse),
+                btn("Clear", self.files.clear),
+                btn("Queue conversion", lambda: self.enqueue(False)),
+            )
+        )
+        self.deps = QLabel()
+        self.deps.setWordWrap(True)
+        tools.addWidget(self.deps)
+        tools.addLayout(
+            row(
+                btn("Check versions", self.versions),
+                btn("Install / repair verified downloader • 3.2 MB", self.install),
+            )
+        )
+        tools.addWidget(
+            QLabel(
+                "Optional yt-dlp uses a pinned release. Update Fusion Studio to change the pin. No automatic downloads."
+            )
+        )
+        tabs.currentChanged.connect(lambda i: self.versions() if i == 2 else None)
+        self.kind = combo("Audio only", "Video + audio")
+        self.fmt = combo(*backend.AUDIO)
+        self.kind.currentIndexChanged.connect(self.switch)
+        self.rate = combo("Auto", "44100", "48000")
+        self.bitrate = combo("Auto", "128", "192", "256", "320")
+        self.start = seconds()
+        self.stop = seconds()
+        self.stop.setSpecialValueText("End")
+        outer.addLayout(
+            row(
+                self.kind,
+                self.fmt,
+                "Hz",
+                self.rate,
+                "Audio kb/s",
+                self.bitrate,
+                "From s",
+                self.start,
+                "To s",
+                self.stop,
+            )
+        )
+        self.title = placeholder("Title")
+        self.artist = placeholder("Artist")
+        self.album = placeholder("Album")
+        self.normalize = QCheckBox("Normalize −16 LUFS")
+        self.silence = QCheckBox("Shorten silence")
+        outer.addLayout(
+            row(self.title, self.artist, self.album, self.normalize, self.silence)
+        )
+        self.folder = QLineEdit(str(Path.home() / "Downloads" / "Fusion Studio"))
+        self.auto = QCheckBox("Auto-import + analyze")
+        self.auto.setChecked(True)
+        self.slots = QSpinBox()
+        self.slots.setRange(1, 4)
+        self.slots.setValue(2)
+        self.slots.valueChanged.connect(self.pool.setMaxThreadCount)
+        outer.addLayout(
+            row(
+                "Save to",
+                self.folder,
+                btn("Browse…", self.directory),
+                self.auto,
+                "Workers",
+                self.slots,
+            )
+        )
+        self.list = QTreeWidget()
+        self.list.setRootIsDecorated(False)
+        self.list.setHeaderLabels(
+            ["Item", "State", "Progress", "Speed / ETA / size or details"]
+        )
+        for i, size in enumerate([240, 115, 140]):
+            self.list.setColumnWidth(i, size)
+        self.list.setMinimumHeight(130)
+        outer.addWidget(self.list, 1)
+        self.note = QLabel("Only use trusted sources. Auto-import never places clips.")
+        self.note.setTextFormat(Qt.PlainText)
+        self.note.setWordWrap(True)
+        self.note.setMaximumHeight(58)
+        self.list.currentItemChanged.connect(
+            lambda item, old: self.note.setText(item.text(3)) if item else None
+        )
+        outer.addLayout(
+            row(
+                btn("Cancel", self.cancel),
+                btn("Retry", self.retry),
+                btn("Open folder", self.reveal),
+                btn("Clear history", self.clear),
+                btn("Close", self.hide),
+            )
+        )
+        outer.addLayout(
+            row(
+                *[
+                    btn(name, lambda n=name: self.action(n))
+                    for name in [
+                        "Library + analyze",
+                        "Timeline",
+                        "Set backing",
+                        "Vocals",
+                        "Instrumental",
+                        "Four stems",
+                    ]
+                ]
+            )
+        )
+        outer.addWidget(self.note)
+        if backend.HISTORY.exists():
+            try:
+                self.history = json.loads(backend.HISTORY.read_text())[-100:]
+                for rec in self.history:
+                    if Path(rec["path"]).is_file():
+                        self.previous(rec)
+            except (OSError, ValueError, KeyError, TypeError):
+                self.history = []
+                self.note.setText("History unavailable.")
+
+    def versions(self):
+        statuses = []
+        for name in ("ffmpeg", "ffprobe", "ffplay"):
+            path = Path("/usr/bin") / name
+            try:
+                version = (
+                    subprocess.check_output([str(path), "-version"], timeout=2)
+                    .decode()
+                    .split()[2]
+                )
+            except Exception:
+                version = "missing • repair Debian ffmpeg package"
+            statuses.append(name + " " + version)
+        statuses.append(
+            "yt-dlp "
+            + (
+                backend.VERSION
+                if backend.installed()
+                else "not installed or integrity check failed"
+            )
+        )
+        self.deps.setText("   /   ".join(statuses))
+
+    def install(self):
+        if any(j["active"] and j["type"] == "install" for j in self.jobs.values()):
+            return
+        if self.w.ask(
+            "Download yt-dlp "
+            + backend.VERSION
+            + " (3.2 MB) from PyPI and verify SHA-256 before local installation?"
+        ):
+            self.submit("install", "Verified yt-dlp")
+
+    def switch(self, i):
+        self.fmt.clear()
+        self.fmt.addItems(list(backend.VIDEO if i else backend.AUDIO))
+        self.silence.setEnabled(not i)
+        self.silence.setChecked(False)
+
+    def browse(self):
+        paths = QFileDialog.getOpenFileNames(self, "Select audio or video")[0]
+        self.files.addItems(paths)
+
+    def directory(self):
+        path = QFileDialog.getExistingDirectory(self, "Output folder")
+        if path:
+            self.folder.setText(path)
+
+    def resetDetails(self):
+        if self.sender() is self.urls:
+            self.authorized.setChecked(False)
+        self.streamURL = None
+        self.stream.clear()
+        self.stream.addItem("Automatic stream")
+        self.pic.clear()
+        self.summary.setText(
+            "Get details for a single link. Use Tools to install the optional downloader."
+            if not backend.WHEEL.is_file()
+            else "Get details for a single link or queue multiple URLs."
+        )
+
+    def links(self):
+        if not self.authorized.isChecked():
+            raise ValueError("First confirm permission for these URLs.")
+        urls = [
+            backend.check_url(s.strip())
+            for s in self.urls.toPlainText().splitlines()
+            if s.strip()
+        ]
+        if not urls:
+            raise ValueError("Paste at least one URL.")
+        if not backend.installed():
+            raise ValueError("Open Tools and install the verified downloader.")
+        return urls
+
+    def details(self):
+        urls = self.links()
+        if len(urls) != 1:
+            raise ValueError("Use one URL for details.")
+        self.submit("info", urls[0], True)
+
+    def showinfo(self, src, value):
+        if src != self.urls.toPlainText().strip():
+            return
+        info, thumb = value
+        self.resetDetails()
+        self.streamURL = src
+        self.summary.setText(
+            str(info.get("title", "Media"))[:120]
+            + "   •   "
+            + str(
+                info.get("duration_string")
+                or info.get("duration")
+                or "duration unknown"
+            )
+        )
+        if thumb:
+            buf = QBuffer()
+            buf.setData(thumb)
+            buf.open(QIODevice.ReadOnly)
+            reader = QImageReader(buf)
+            size = reader.size()
+            if (
+                reader.format() in (b"png", b"jpeg", b"webp")
+                and size.isValid()
+                and size.width() * size.height() <= 16000000
+            ):
+                reader.setScaledSize(size.scaled(100, 52, Qt.KeepAspectRatio))
+                self.pic.setPixmap(QPixmap.fromImage(reader.read()))
+        for f in info.get("formats", []):
+            if (
+                f.get("has_drm")
+                or not f.get("format_id")
+                or (f.get("vcodec") == "none" and f.get("acodec") == "none")
+            ):
+                continue
+            self.stream.addItem(
+                f"{f.get('format_id')} • {f.get('ext')} • {f.get('resolution') or 'audio'} • {f.get('abr') or f.get('tbr') or '?'}k",
+                f["format_id"],
+            )
+
+    def options(self, remote):
+        if self.stop.value() and self.stop.value() <= self.start.value():
+            raise ValueError("End must be after start.")
+        if not self.folder.text().strip():
+            raise ValueError("Choose an output directory.")
+        return dict(
+            folder=str(Path(self.folder.text()).expanduser().resolve()),
+            format=self.fmt.currentText(),
+            height=(
+                [0, 1080, 720, 480, 360][self.quality.currentIndex()] if remote else 0
+            ),
+            stream=self.stream.currentData() if remote else None,
+            start=self.start.value(),
+            stop=self.stop.value(),
+            bitrate=(
+                int(self.bitrate.currentText()) if self.bitrate.currentIndex() else 0
+            ),
+            rate=int(self.rate.currentText()) if self.rate.currentIndex() else 0,
+            normalize=self.normalize.isChecked(),
+            silence=self.silence.isChecked(),
+            title=self.title.text(),
+            artist=self.artist.text(),
+            album=self.album.text(),
+        )
+
+    def enqueue(self, remote):
+        items = (
+            self.links()
+            if remote
+            else [self.files.item(i).text() for i in range(self.files.count())]
+        )
+        if not items:
+            raise ValueError("Choose local files first.")
+        opt = self.options(remote)
+        for src in items:
+            key = identity(src, remote, opt)
+            if any(
+                j.get("key") == key and j["active"] for j in self.jobs.values()
+            ) or any(
+                r["key"] == key and Path(r["path"]).is_file() for r in self.history
+            ):
+                self.note.setText(
+                    "Duplicate skipped. Clear history to repeat a completed job."
+                )
+                continue
+            self.submit("media", src, remote, opt, key)
+
+    def item(self, j, name):
+        k = uid()
+        it = QTreeWidgetItem([name, "Queued", "", ""])
+        it.setData(0, Qt.UserRole, k)
+        self.list.insertTopLevelItem(0, it)
+        bar = QProgressBar()
+        bar.setValue(0)
+        self.list.setItemWidget(it, 2, bar)
+        j.update(id=k, it=it, bar=bar)
+        self.jobs[k] = j
+        self.list.setCurrentItem(it)
+
+    def previous(self, rec):
+        dest = Path(rec["path"])
+        j = dict(type="history", active=False, dest=dest)
+        self.item(j, dest.name)
+        j["bar"].setValue(100)
+        j["it"].setText(1, "Completed")
+        j["it"].setText(3, str(dest))
+
+    def submit(self, kind, src, remote=False, opt=None, key=None, action=None):
+        j = dict(
+            type=kind,
+            src=src,
+            remote=remote,
+            opt=opt,
+            key=key,
+            cancel=threading.Event(),
+            active=True,
+            auto=self.auto.isChecked(),
+            project=self.w.session,
+            action=action,
+        )
+        label = urlsplit(src).hostname if remote else Path(src).name
+        self.item(
+            j,
+            {"inspect": "Analyze • ", "info": "Details • ", "install": "Setup • "}.get(
+                kind, ""
+            )
+            + label,
+        )
+        self.pool.start(Worker(self, j))
+
+    def progress(self, k, p, s):
+        j = self.jobs[k]
+        j["bar"].setValue(p)
+        j["it"].setText(1, "Running")
+        j["it"].setText(3, s)
+
+    def finish(self, k, value):
+        j = self.jobs[k]
+        it = j["it"]
+        j["active"] = False
+        if isinstance(value, Exception):
+            it.setText(
+                1, "Cancelled" if isinstance(value, InterruptedError) else "Failed"
+            )
+            it.setText(3, str(value))
+            self.note.setText(str(value))
+            return
+        it.setText(1, "Completed")
+        j["bar"].setValue(100)
+        if j["type"] == "install":
+            self.versions()
+            it.setText(3, "SHA-256 verified")
+        elif j["type"] == "info":
+            self.showinfo(j["src"], value)
+            it.setText(3, "Details retrieved")
+        elif j["type"] == "inspect":
+            it.setText(3, "Analyzed")
+            if self.w.session == j["project"]:
+                self.apply(value, j["action"])
+            else:
+                it.setText(3, "Project changed. Import from history.")
+        else:
+            j["dest"] = value
+            it.setText(0, value.name)
+            it.setText(3, f"{value.stat().st_size/1048576:.2f} MiB • {value}")
+            self.history = (self.history + [dict(path=str(value), key=j["key"])])[-100:]
+            backend.HOME.mkdir(parents=True, exist_ok=True)
+            atomic(backend.HISTORY, self.history)
+            if j["auto"] and self.w.session == j["project"]:
+                self.submit("inspect", str(value), action="Library + analyze")
+
+    def apply(self, m, action):
+        w = self.w
+        path = m["path"]
+        w.media[path] = m
+
+        def insert():
+            if path not in w.d["files"]:
+                w.d["files"].append(path)
+            if action in ("Timeline", "Set backing"):
+                used = {c["lane"] for c in w.d["clips"]}
+                lane = next((i for i in range(16) if i not in used), 15)
+                c = clip(m, lane)
+                w.d["clips"].append(c)
+                w.sel = {c["id"]}
+
+        w.edit(insert)
+        w.refresh()
+        if action == "Set backing":
+            if 30 <= m["bpm"] <= 300:
+                w.backing()
+            else:
+                self.note.setText(
+                    "Clip added. Correct its source BPM before Set backing."
+                )
+        elif action in ("Vocals", "Instrumental", "Four stems"):
+            import jobs
+
+            w.job(
+                lambda: jobs.separate(
+                    path, action, "Balanced", w.cancel, w.progress.emit
+                ),
+                lambda paths: w.add(paths, mode="library"),
+                True,
+            )
+        elif action == "Timeline":
+            self.hide()
+
+    def selected(self):
+        item = self.list.currentItem()
+        if item is None:
+            raise ValueError("Select a job.")
+        return self.jobs[item.data(0, Qt.UserRole)]
+
+    def file(self):
+        j = self.selected()
+        dest = j.get("dest") or (Path(j["src"]) if j["type"] == "inspect" else None)
+        if not dest or not dest.is_file():
+            raise ValueError("Select a completed media file.")
+        return dest
+
+    def action(self, name):
+        self.submit("inspect", str(self.file()), action=name)
+
+    def reveal(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.file().parent)))
+
+    def cancel(self):
+        j = self.selected()
+        if j["active"]:
+            j["cancel"].set()
+            j["it"].setText(1, "Stopping")
+
+    def retry(self):
+        j = self.selected()
+        if j["it"].text(1) not in ("Failed", "Cancelled"):
+            raise ValueError("Select a failed or cancelled job.")
+        if j["remote"] and (
+            not self.authorized.isChecked() or j["src"] not in self.links()
+        ):
+            raise ValueError(
+                "Paste the original link and confirm permission before retry."
+            )
+        if j["type"] == "install":
+            return self.install()
+        if j.get("key") and (
+            any(a.get("key") == j["key"] and a["active"] for a in self.jobs.values())
+            or any(
+                r["key"] == j["key"] and Path(r["path"]).is_file() for r in self.history
+            )
+        ):
+            raise ValueError("Already queued or completed.")
+        self.submit(j["type"], j["src"], j["remote"], j["opt"], j["key"], j["action"])
+
+    def clear(self):
+        if self.active():
+            raise ValueError("Finish or cancel running jobs first.")
+        self.history = []
+        backend.HISTORY.unlink(missing_ok=True)
+        self.list.clear()
+        self.jobs.clear()
+
+    def active(self):
+        return any(j["active"] for j in self.jobs.values())

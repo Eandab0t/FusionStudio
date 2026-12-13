@@ -3,3 +3,6 @@
 2. Measure grid accuracy on permission-cleared real recordings against annotated beats. Compare aubio and librosa. Add lower-confidence octave proposals, downbeat correction and drift handling.
 3. Test desktop sound and install on clean Debian. Use a device clock, fast seeking and continuous preview. Check long-track CPU and memory. Provide meters and clipping reports.
 4. Add pinned headers, lane ordering, persistent groups, presets with intensity and order, peak normalization, curves, metronome, crossfades, recent and portable projects, then evaluate AppImage bundling.
+
+## High priority · acquisition and conversion
+Alpha 2 delivers the media manager, opt-in verified backend, queue and offline converter. Before stable release, test permission-cleared items on YouTube, Shorts, SoundCloud and Internet Archive, benchmark CPU during two downloads plus playback, evaluate approved JS dependencies and verify all three stem actions with a licensed checkpoint. Add explicit playlist review only if needed. Keep the editor operational with no installed downloader. No automatic song positioning on completion.
