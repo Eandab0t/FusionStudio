@@ -4,16 +4,17 @@ A local arrangement editor for Debian 13 amd64. Native Qt widgets, Python 3, Num
 
 ## Install or update on Debian 13 (amd64)
 
-Paste this block into a terminal. It downloads the repository into a temporary directory, packages the Python app without compiling anything, and lets APT install the app and its dependencies.
+You need read access to this private repository and sudo on Debian. Paste this block into a terminal. If prompted, sign in through your browser with the GitHub account that has access. It downloads the repository into a temporary directory, packages the Python app without compiling anything, and lets APT install the app and its dependencies.
 
 ```bash
 (
   set -e
   sudo apt update
-  sudo apt install -y git ca-certificates
+  sudo apt install -y git gh ca-certificates
+  gh auth status --hostname github.com >/dev/null 2>&1 || gh auth login --hostname github.com --web --git-protocol https
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  git clone --depth 1 https://github.com/Eandab0t/FusionStudio.git "$work/FusionStudio"
+  gh repo clone Eandab0t/FusionStudio "$work/FusionStudio" -- --depth 1
   cd "$work/FusionStudio"
   sh scripts/build.sh
   sudo apt install -y ./*.deb
