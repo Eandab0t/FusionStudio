@@ -96,7 +96,7 @@ wait()
 assert len(w.d["clips"]) == 4
 w.play()
 QTest.qWait(500)
-assert w.player and w.player[0].poll() is None, w.msg.text()
+assert w.player and w.player.running and w.player.sent>0, w.msg.text()
 w.seek(0.25)
 QTest.qWait(400)
 assert w.player, w.msg.text()

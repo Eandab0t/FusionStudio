@@ -1,6 +1,6 @@
 """Modeless media manager. All widgets and project changes stay on Qt's thread."""
 
-import json, threading, hashlib, subprocess, shutil
+import json, threading, hashlib, subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 from PyQt5.QtWidgets import *
@@ -68,6 +68,10 @@ class Worker(QRunnable):
             report(0, "Running")
             if j["type"] == "install":
                 value = backend.setup(ev, report)
+            elif j["type"] == "install-stems":
+                value = backend.setup_separator(ev, report)
+            elif j["type"] in ("remove-media", "remove-stems"):
+                value = backend.remove_optional(j["type"])
             elif j["type"] == "info":
                 info = backend.inspect_url(j["src"], ev, report)
                 try:
@@ -97,12 +101,10 @@ class Manager(QDialog):
         self.pool.setMaxThreadCount(2)
         self.jobs = {}
         self.history = []
-        self.streamURL = None
-        self.local = []
         self.updateJob.connect(self.progress)
         self.endJob.connect(self.finish)
         outer = QVBoxLayout(self)
-        tabs = QTabWidget()
+        tabs = self.tabs = QTabWidget()
         outer.addWidget(tabs)
 
         def page(name):
@@ -162,11 +164,16 @@ class Manager(QDialog):
                 btn("Install / repair verified downloader • 3.2 MB", self.install),
             )
         )
-        tools.addWidget(
-            QLabel(
-                "Optional yt-dlp uses a pinned release. Update Fusion Studio to change the pin. No automatic downloads."
+        tools.addLayout(
+            row(
+                btn("Remove downloader", lambda: self.changeTool("remove-media")),
+                btn("Install CPU separator", lambda: self.changeTool("install-stems")),
+                btn(
+                    "Remove managed separator", lambda: self.changeTool("remove-stems")
+                ),
             )
         )
+        tools.addWidget(btn("Restart Fusion Studio", self.w.restart))
         tabs.currentChanged.connect(lambda i: self.versions() if i == 2 else None)
         self.kind = combo("Audio only", "Video + audio")
         self.fmt = combo(*backend.AUDIO)
@@ -287,17 +294,36 @@ class Manager(QDialog):
                 else "not installed or integrity check failed"
             )
         )
+        statuses.append(
+            "CPU separator "
+            + (
+                "installed"
+                if (backend.STEMS / "venv/bin/python").is_file()
+                else "not managed"
+            )
+        )
         self.deps.setText("   /   ".join(statuses))
 
     def install(self):
-        if any(j["active"] and j["type"] == "install" for j in self.jobs.values()):
-            return
+        if self.active() or self.w.busy:
+            raise ValueError("Finish active jobs before changing optional tools.")
         if self.w.ask(
             "Download yt-dlp "
             + backend.VERSION
             + " (3.2 MB) from PyPI and verify SHA-256 before local installation?"
         ):
             self.submit("install", "Verified yt-dlp")
+
+    def changeTool(self, kind):
+        if self.active() or self.w.busy:
+            raise ValueError("Finish active jobs before changing optional tools.")
+        prompts = {
+            "install-stems": "Install Demucs, CPU-only PyTorch and the 84 MB HTDemucs model? Allow at least 2 GiB of free space. Fusion Studio restarts when finished.",
+            "remove-stems": "Remove the managed separator runtime and model? Existing rendered stems stay on disk. Fusion Studio restarts when finished.",
+            "remove-media": "Remove the optional downloader? Existing media stays on disk. Fusion Studio restarts when finished.",
+        }
+        if self.w.ask(prompts[kind]):
+            self.submit(kind, "Optional tools")
 
     def switch(self, i):
         self.fmt.clear()
@@ -317,7 +343,6 @@ class Manager(QDialog):
     def resetDetails(self):
         if self.sender() is self.urls:
             self.authorized.setChecked(False)
-        self.streamURL = None
         self.stream.clear()
         self.stream.addItem("Automatic stream")
         self.pic.clear()
@@ -352,7 +377,6 @@ class Manager(QDialog):
             return
         info, thumb = value
         self.resetDetails()
-        self.streamURL = src
         self.summary.setText(
             str(info.get("title", "Media"))[:120]
             + "   •   "
@@ -496,9 +520,26 @@ class Manager(QDialog):
             return
         it.setText(1, "Completed")
         j["bar"].setValue(100)
-        if j["type"] == "install":
+        if j["type"] in ("install", "install-stems", "remove-media", "remove-stems"):
             self.versions()
-            it.setText(3, "SHA-256 verified")
+            message = (
+                "Downloader installed and SHA-256 verified."
+                if j["type"] == "install"
+                else str(value)
+            )
+            it.setText(3, message)
+            self.note.setText(message)
+            if not self.active() and not self.w.busy:
+                QMessageBox.information(
+                    self,
+                    "Optional tools",
+                    message + " Fusion Studio will now reopen your project.",
+                )
+                self.w.restart()
+            else:
+                self.note.setText(
+                    message + " Finish active jobs, then choose Restart Fusion Studio."
+                )
         elif j["type"] == "info":
             self.showinfo(j["src"], value)
             it.setText(3, "Details retrieved")
@@ -592,6 +633,8 @@ class Manager(QDialog):
             )
         if j["type"] == "install":
             return self.install()
+        if j["type"] in ("install-stems", "remove-media", "remove-stems"):
+            return self.changeTool(j["type"])
         if j.get("key") and (
             any(a.get("key") == j["key"] and a["active"] for a in self.jobs.values())
             or any(

@@ -31,7 +31,7 @@ def fingerprint(p):
     if not Path(p).is_file():
         raise ValueError("Missing local audio file")
     s = Path(p).stat()
-    return hashlib.sha256(f"v2:{p}:{s.st_size}:{s.st_mtime_ns}".encode()).hexdigest()
+    return hashlib.sha256(f"v3:{p}:{s.st_size}:{s.st_mtime_ns}".encode()).hexdigest()
 
 
 def rhythm(env):
@@ -60,18 +60,68 @@ def rhythm(env):
     return float(bpm), float(offset), round(float(ac[i]), 2)
 
 
+def prune_cache(limit=128 * 1024 * 1024):
+    # Only analysis cache entries. Never evict projects or stems.
+    entries = []
+    for f in CACHE.glob("*.json"):
+        if len(f.stem) != 64 or any(x not in "0123456789abcdef" for x in f.stem):
+            continue
+        try:
+            stat = f.stat()
+            entries.append((stat.st_mtime_ns, f, stat.st_size))
+        except FileNotFoundError:
+            continue
+    for _, path, size in sorted(entries, reverse=True):
+        limit -= size
+        if limit < 0:
+            path.unlink(missing_ok=True)
+
+
+def camelot(key):
+    if key not in NOTES:
+        return "?"
+    i = NOTES.index(key)
+    return str(((7 * i + (7 if i < 12 else 4)) % 12) + 1) + ("B" if i < 12 else "A")
+
+
+def transition(a, b, beats):
+    """Place B while preserving A. Both pulse grids agree throughout the overlap."""
+    tempo = a["bpm"] * a["speed"]
+    if not tempo or not b["bpm"]:
+        raise ValueError("Correct both source tempos first.")
+    if "Reverse" in a["fx"] or "Reverse" in b["fx"]:
+        raise ValueError(
+            "Reverse changes beat phase. Use forward clips for beat matching."
+        )
+    step = 60 / tempo
+    speed = number(tempo / b["bpm"], 0.05, 20)
+    target = end(a) - beats * step
+    base = anchor(a) - (b["offset"] - b["src"]) / speed
+    start = base + round((target - base) / step) * step
+    overlap = end(a) - start
+    if start < a["start"] or overlap <= 0 or overlap > b["length"] / speed:
+        raise ValueError("Use fewer beats or longer clips.")
+    a["mix_out"] = overlap
+    b.update(start=start, speed=speed, lock=True, sync=False, mix_in=overlap)
+    return overlap
+
+
 def analyze(file, force=False, cancel=None):
     p = str(Path(file).resolve())
     CACHE.mkdir(parents=True, exist_ok=True)
     dest = CACHE / (fingerprint(p) + ".json")
     if dest.exists() and not force:
-        return json.loads(dest.read_text())
+        try:
+            return json.loads(dest.read_text())
+        except (OSError, ValueError):
+            pass
     info = json.loads(
         sp.check_output(
             ["ffprobe", "-v", "error", *SAFE, "-show_format", "-of", "json", p]
         )
     )["format"]
     tags = {k.lower(): v for k, v in info.get("tags", {}).items()}
+    window = np.hanning(4096)
     env = []
     chroma = np.zeros(12)
     samples = 0
@@ -90,7 +140,7 @@ def analyze(file, force=False, cancel=None):
             samples += len(y)
             env.extend(np.abs(y[: len(y) // 120 * 120].reshape(-1, 120)).max(axis=1))
             for j in range(0, len(y) - 4095, 8192):
-                power = abs(np.fft.rfft(y[j : j + 4096] * np.hanning(4096)))[mask] ** 2
+                power = abs(np.fft.rfft(y[j : j + 4096] * window))[mask] ** 2
                 chroma += np.bincount(bins, weights=power, minlength=12) / max(
                     1e-7, power.sum()
                 )
@@ -103,7 +153,7 @@ def analyze(file, force=False, cancel=None):
     ]
     scores = (
         [np.corrcoef(chroma, np.roll(t, i))[0, 1] for t in profiles for i in range(12)]
-        if chroma.std() > 1e-6
+        if chroma.std() > 1e-6 and np.count_nonzero(chroma > chroma.max() * 0.06) >= 3
         else []
     )
     key = NOTES[np.argmax(scores)] if scores and max(scores) > 0.45 else "?"
@@ -124,6 +174,7 @@ def analyze(file, force=False, cancel=None):
         peaks=peaks,
     )
     atomic(dest, data)
+    prune_cache()
     return data
 
 
@@ -155,6 +206,27 @@ def end(c):
     return c["start"] + duration(c)
 
 
+def envelope(clip):
+    points = clip.get("gain_points", [])
+    if len(points) > 32:
+        raise ValueError("Use at most 32 gain keyframes.")
+    points = [(number(x, 0, 1), number(y, 0, 1)) for x, y in points]
+    if any(a[0] >= b[0] for a, b in zip(points, points[1:])):
+        raise ValueError("Keyframes must have distinct, ordered positions.")
+    return points
+
+
+def partition_envelope(points, position):
+    level = float(np.interp(position, *zip(*points)))
+    left = [[x / position, y] for x, y in points if x < position]
+    right = [[(x - position) / (1 - position), y] for x, y in points if x > position]
+    if not left or left[-1][1] != level:
+        left.append([1, level])
+    if not right or right[0][1] != level:
+        right.insert(0, [0, level])
+    return left, right
+
+
 def split(c, t):
     import copy
 
@@ -163,11 +235,18 @@ def split(c, t):
     b = copy.deepcopy(c)
     n = (t - c["start"]) * c["speed"]
     b.update(id=uid(), start=t, length=c["length"] - n)
-    if "Reverse" in c["fx"]:
+    points = envelope(c)
+    if points:
+        c["gain_points"], b["gain_points"] = partition_envelope(points, n / c["length"])
+    if c.get("sample"):
+        b["sample_phase"] = (c.get("sample_phase", 0) + n) % c["sample"]
+    elif "Reverse" in c["fx"]:
         c["src"] += b["length"]
     else:
         b["src"] += n
     c["length"] = n
+    c.pop("mix_out", None)
+    b.pop("mix_in", None)
     return b
 
 
@@ -230,14 +309,32 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100):
         speed = number(c["speed"], 0.05, 20)
         pitch = 2 ** (number(c["pitch"], -24, 24) / 12) * (1 if c["lock"] else speed)
         d = size / speed
+        sample = number(c.get("sample", 0), 0, 30)
+        phase = number(c.get("sample_phase", 0), 0, 30) / speed
+        points = envelope(c)
+        skip = max(0, seek - start)
         if start + d <= seek or (stop is not None and start >= stop):
             continue
-        idx = args.count("-i")
+        if (
+            seek > start
+            and not c["fx"]
+            and not sample
+            and not points
+            and speed == 1
+            and pitch == 1
+            and not (c.get("mix_in") or c.get("mix_out"))
+        ):
+            src += seek - start
+            size -= seek - start
+            d = size
+            start = seek
+            skip = 0
+        idx = len(parts)
         args += SAFE + [
             "-ss",
             str(src),
             "-t",
-            str(size),
+            str(sample or size),
             "-i",
             str(Path(c["path"]).resolve()),
         ]
@@ -245,17 +342,53 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100):
             f"aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo",
             "asetpts=PTS-STARTPTS",
         ]
-        if speed != 1 or pitch != 1:
-            chain += [f"rubberband=tempo={speed}:pitch={pitch}", f"apad=whole_dur={d}"]
+        period = sample / speed if sample else d
+        frames = max(1, round(period * rate))
+        if speed != 1 or pitch != 1 or sample:
+            if speed != 1 or pitch != 1:
+                chain.append(f"rubberband=tempo={speed}:pitch={pitch}")
+            chain.append(f"apad=whole_len={frames}")
+        if sample:
+            if frames > 30 * rate:
+                raise ValueError("The stretched repeat must be 30 seconds or shorter.")
+            phase_frames = round(phase * rate) % frames
+            if not (c["fx"] or points or c.get("mix_in") or c.get("mix_out")):
+                skipped_frames = round(skip * rate)
+                phase_frames = (phase_frames + skipped_frames) % frames
+                d -= skip
+                start += skip
+                skip = 0
+            chain.append(f"atrim=end_sample={frames}")
+            if "Reverse" in c["fx"]:
+                chain.append("areverse")
+            chain += [
+                f"aloop=loop=-1:size={frames}",
+                f"atrim=start_sample={phase_frames}:end_sample={phase_frames + round(d * rate)}",
+                "asetpts=N/SR/TB",
+            ]
+        if points:
+            expression = str(points[-1][1])
+            for (x, level), (next_x, next_level) in reversed(
+                list(zip(points, points[1:]))
+            ):
+                begin, finish = x * d, next_x * d
+                expression = f"if(lt(t,{begin}),{level},if(lt(t,{finish}),{level}+({next_level-level})*(t-{begin})/{finish-begin},{expression}))"
+            chain += ["asetnsamples=n=256:p=0", f"volume='{expression}':eval=frame"]
         chain += [
             FX[k].format(
                 fade=min(d / 2, number(c.get("fade", 1), 0.01, 30)),
                 out=d - min(d / 2, number(c.get("fade", 1), 0.01, 30)),
             )
             for k in c["fx"]
+            if not (sample and k == "Reverse")
         ]
+        for side in ("in", "out"):
+            fade = min(d, number(c.get("mix_" + side, 0), 0, 86400))
+            if fade:
+                begin = 0 if side == "in" else d - fade
+                chain.append(f"afade=t={side}:st={begin}:d={fade}:curve=qsin")
         chain += [
-            f"atrim=start={max(0,seek-start)}:end={d}",
+            f"atrim=start={skip}:end={d}",
             "asetpts=PTS-STARTPTS",
             f"volume={number(c['gain'],-80,24)}dB",
             f"adelay={round(max(0,start-seek)*rate)}S:all=1",

@@ -6,3 +6,8 @@
 
 ## High priority · acquisition and conversion
 Alpha 2 delivers the media manager, opt-in verified backend, queue and offline converter. Before stable release, test permission-cleared items on YouTube, Shorts, SoundCloud and Internet Archive, benchmark CPU during two downloads plus playback, evaluate approved JS dependencies and verify all three stem actions with a licensed checkpoint. Add explicit playlist review only if needed. Keep the editor operational with no installed downloader. No automatic song positioning on completion.
+
+## Surface Pro 7 priorities
+- Check touch targets, HiDPI scaling, and hardware playback on the target 4 GB or larger Debian device.
+- Add annotated real-recording BPM and mix tests, then expand the gain lane to filter and EQ automation where measurements support it.
+- Investigate timeline edge auto-scroll, keyboard editing of gain points, and source-offset slip before adding larger workflow changes.
