@@ -1,0 +1,15 @@
+---
+name: fusion-studio-development
+description: Develop or review Fusion Studio on Debian Linux. Use for Qt timeline and transport work, DJ beat grids and transitions, audio rendering and import, performance regressions, packaging and release verification in Eandab0t/FusionStudio.
+---
+
+# Fusion Studio development
+
+1. Read README.md, STATUS.md, docs/UPGRADE.md and the tests for the requested workflow. Check the current branch and diff. Preserve private visibility, user edits and the installation commands. Work on a branch. Do not merge or publish releases without authorization.
+2. On Debian 13 amd64 use system Python and the packages listed in scripts/deps.sh. Run scripts/check.sh before changing code. Include FUSION_TEST_WHEEL when the reviewed yt-dlp wheel is available. Record skips and failures separately.
+3. Fix the smallest measured problem in its existing module. Keep arrangement and recovery in fusion.py, shared filters and analysis in engine.py, bounded PCM output in transport.py, optional background operations in jobs.py, and authorized acquisition and conversion in manager.py and acquisition.py. Avoid new layers, duplicate rendering pipelines, speculative toggles and dead dependencies.
+4. Preserve Qt Widgets, keyboard access, native menus and visible alternatives to shortcuts. Inspect 1280×720 and 1366×768 captures with the inspector open and verify scroll pinning and collapse. Use canvas #101115, panels #1D2027, accents #A38BFF and #48C3B2, text #E4E5EC. Keep CPU work and subprocess waits off the UI thread.
+5. Test import → verify pulse/key → correct beat 1 → hold backing → sync a second clip → audition overlap → undo → save/reopen → export. Require explicit user choice for placement and pitch. Keep source files read-only. Verify sample counts, time offsets, equal-power envelopes, clipping, tempo and pitch with measurement signals. Test actual permitted recordings separately without committing media. Verify edits during playback, cancellation, queue starvation and loops. Distinguish SDL dummy output from hardware listening.
+6. Run PYTHONPATH=. /usr/bin/python3 scripts/bench.py /tmp/fusion-measure on the original and modified trees with the same host, runtime, fixtures and output settings. Also run with FUSION_ECO=1. Compare complete-tree RSS and CPU, startup, stalls and handler latency. Targets are idle below 150 MB and 1% of a core, two-deck playback below 350 MB, warm launch below 3 seconds. Verify the 4 GB laptop separately. Avoid GPU or network requirements for editing.
+7. Prefer existing Qt, SDL and FFmpeg facilities. Before adding a dependency document Linux availability, exact license and distribution terms, maintenance, alternatives and measured cost. Keep PyTorch, Demucs and download tools optional. Never pull model weights or user media silently.
+8. Build with scripts/build.sh in a clean checkout. Check install, launch and removal in a disposable Debian environment. Verify GitHub Actions for the exact branch commit. Report files, screenshots, measurements, failure cases and remaining release gates. Keep historical measurements separate from new results.

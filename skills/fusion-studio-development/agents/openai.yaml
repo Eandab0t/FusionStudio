@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fusion Studio Development"
+  short_description: "Build and test the Linux Qt DJ editor and its audio engine"
+  default_prompt: "Use $fusion-studio-development to verify a Fusion Studio change on Debian."
