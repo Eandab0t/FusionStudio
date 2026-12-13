@@ -1,128 +1,269 @@
 """Local file analysis and shared preview/export graph."""
+
 import json, hashlib, os, subprocess as sp, tempfile, uuid, math
 from pathlib import Path
 import numpy as np
 
-CACHE=Path.home()/'.cache/fusion-studio'
-KEYS='C C# D Eb E F F# G Ab A Bb B'.split()
-NOTES=[k+s for s in ('','m') for k in KEYS]
-FF=['ffmpeg','-nostdin','-v','error','-filter_complex_threads','2']
-SAFE=['-protocol_whitelist','file,pipe','-format_whitelist','mp3,wav,flac,ogg']
-def uid(): return uuid.uuid4().hex
-def atomic(path,data):
-    path=Path(path)
-    with tempfile.NamedTemporaryFile('w',dir=path.parent,delete=False) as f:
-        json.dump(data,f,allow_nan=False)
-    os.replace(f.name,path)
+CACHE = Path.home() / ".cache/fusion-studio"
+KEYS = "C C# D Eb E F F# G Ab A Bb B".split()
+NOTES = [k + s for s in ("", "m") for k in KEYS]
+FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "2"]
+SAFE = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mp3,wav,flac,ogg"]
+
+
+def uid():
+    return uuid.uuid4().hex
+
+
+def atomic(path, data):
+    path = Path(path)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+        json.dump(data, f, allow_nan=False)
+    os.replace(f.name, path)
+
+
 def fingerprint(p):
-    s=Path(p).stat()
-    return hashlib.sha256(f'v2:{p}:{s.st_size}:{s.st_mtime_ns}'.encode()).hexdigest()
+    if not Path(p).is_file():
+        raise ValueError("Missing local audio file")
+    s = Path(p).stat()
+    return hashlib.sha256(f"v2:{p}:{s.st_size}:{s.st_mtime_ns}".encode()).hexdigest()
+
+
 def rhythm(env):
-    x=np.maximum(0,np.diff(env,prepend=0))
-    if len(x)<300 or x.max()<1e-5:return 0,0,0
-    x=np.maximum(x-x.mean(),0)
-    a=np.fft.rfft(x,n=len(x)*2)
-    ac=np.fft.irfft(abs(a)**2)
-    ac/=max(ac[0],1e-12)
-    lags=np.arange(31,87)
-    score=ac[lags]+.4*ac[lags*2]+.25*ac[lags*3]
-    i=lags[score.argmax()]
-    if ac[i]<.08:return 0,0,0
-    periods=[]
-    for k in range(1,min(32,len(x)//(2*i)+1)):
-        center=round((np.median(periods) if periods else i)*k)
-        j=center-2+ac[center-2:center+3].argmax()
-        if ac[j]>.08:periods.append(j/k)
-    period=np.median(periods)
-    bpm=round(6000/period,2)
-    phase=np.rint(np.arange(len(x))%period).astype(int)%round(period)
-    offset=np.bincount(phase,weights=x).argmax()/100
-    return float(bpm),float(offset),round(float(ac[i]),2)
-def analyze(file,force=False):
-    p=str(Path(file).resolve())
-    CACHE.mkdir(parents=True,exist_ok=True)
-    dest=CACHE/(fingerprint(p)+'.json')
-    if dest.exists() and not force:return json.loads(dest.read_text())
-    info=json.loads(sp.check_output(['ffprobe','-v','error',*SAFE,'-show_format','-of','json',p]))['format']
-    tags={k.lower():v for k,v in info.get('tags',{}).items()}
-    env=[]; chroma=np.zeros(12); samples=0
-    f=np.fft.rfftfreq(4096,1/12000)
-    mask=(f>=55)&(f<=2000)
-    bins=np.rint(69+12*np.log2(f[mask]/440)).astype(int)%12
-    with sp.Popen(FF+SAFE+['-i',p,'-vn','-ac','1','-ar','12000','-f','f32le','-'],stdout=sp.PIPE) as proc:
-        while raw:=proc.stdout.read(4*120*1024):
-            y=np.frombuffer(raw,'<f4')
-            samples+=len(y)
-            env.extend(np.abs(y[:len(y)//120*120].reshape(-1,120)).max(axis=1))
-            for j in range(0,len(y)-4095,8192):
-                power=abs(np.fft.rfft(y[j:j+4096]*np.hanning(4096)))[mask]**2
-                chroma+=np.bincount(bins,weights=power,minlength=12)/max(1e-7,power.sum())
-        if proc.wait() or not samples:raise ValueError('Cannot decode audio')
-    bpm,offset,confidence=rhythm(env)
-    profiles=[[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
-              [6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17]]
-    scores=[np.corrcoef(chroma,np.roll(t,i))[0,1] for t in profiles for i in range(12)] if chroma.std()>1e-6 else []
-    key=NOTES[np.argmax(scores)] if scores and max(scores)>.45 else '?'
-    peaks=np.maximum.reduceat(np.asarray(env),np.arange(0,len(env),4)).tolist() if env else [0]
-    data=dict(path=p,title=tags.get('title') or Path(p).stem,artist=tags.get('artist',''),duration=samples/12000,bpm=bpm,offset=offset,confidence=confidence,key=key,peaks=peaks)
-    atomic(dest,data)
+    x = np.maximum(0, np.diff(env, prepend=0))
+    if len(x) < 300 or x.max() < 1e-5:
+        return 0, 0, 0
+    x = np.maximum(x - x.mean(), 0)
+    a = np.fft.rfft(x, n=len(x) * 2)
+    ac = np.fft.irfft(abs(a) ** 2)
+    ac /= max(ac[0], 1e-12)
+    lags = np.arange(31, 87)
+    score = ac[lags] + 0.4 * ac[lags * 2] + 0.25 * ac[lags * 3]
+    i = lags[score.argmax()]
+    if ac[i] < 0.08:
+        return 0, 0, 0
+    periods = []
+    for k in range(1, min(32, len(x) // (2 * i) + 1)):
+        center = round((np.median(periods) if periods else i) * k)
+        j = center - 2 + ac[center - 2 : center + 3].argmax()
+        if ac[j] > 0.08:
+            periods.append(j / k)
+    period = np.median(periods)
+    bpm = round(6000 / period, 2)
+    phase = np.rint(np.arange(len(x)) % period).astype(int) % round(period)
+    offset = np.bincount(phase, weights=x).argmax() / 100
+    return float(bpm), float(offset), round(float(ac[i]), 2)
+
+
+def analyze(file, force=False, cancel=None):
+    p = str(Path(file).resolve())
+    CACHE.mkdir(parents=True, exist_ok=True)
+    dest = CACHE / (fingerprint(p) + ".json")
+    if dest.exists() and not force:
+        return json.loads(dest.read_text())
+    info = json.loads(
+        sp.check_output(
+            ["ffprobe", "-v", "error", *SAFE, "-show_format", "-of", "json", p]
+        )
+    )["format"]
+    tags = {k.lower(): v for k, v in info.get("tags", {}).items()}
+    env = []
+    chroma = np.zeros(12)
+    samples = 0
+    f = np.fft.rfftfreq(4096, 1 / 12000)
+    mask = (f >= 55) & (f <= 2000)
+    bins = np.rint(69 + 12 * np.log2(f[mask] / 440)).astype(int) % 12
+    with sp.Popen(
+        FF + SAFE + ["-i", p, "-vn", "-ac", "1", "-ar", "12000", "-f", "f32le", "-"],
+        stdout=sp.PIPE,
+    ) as proc:
+        while raw := proc.stdout.read(4 * 120 * 1024):
+            if cancel is not None and cancel.is_set():
+                proc.terminate()
+                raise ValueError("Analysis cancelled")
+            y = np.frombuffer(raw, "<f4")
+            samples += len(y)
+            env.extend(np.abs(y[: len(y) // 120 * 120].reshape(-1, 120)).max(axis=1))
+            for j in range(0, len(y) - 4095, 8192):
+                power = abs(np.fft.rfft(y[j : j + 4096] * np.hanning(4096)))[mask] ** 2
+                chroma += np.bincount(bins, weights=power, minlength=12) / max(
+                    1e-7, power.sum()
+                )
+        if proc.wait() or not samples:
+            raise ValueError("Cannot decode audio")
+    bpm, offset, confidence = rhythm(env)
+    profiles = [
+        [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+        [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+    ]
+    scores = (
+        [np.corrcoef(chroma, np.roll(t, i))[0, 1] for t in profiles for i in range(12)]
+        if chroma.std() > 1e-6
+        else []
+    )
+    key = NOTES[np.argmax(scores)] if scores and max(scores) > 0.45 else "?"
+    peaks = (
+        np.maximum.reduceat(np.asarray(env), np.arange(0, len(env), 4)).tolist()
+        if env
+        else [0]
+    )
+    data = dict(
+        path=p,
+        title=tags.get("title") or Path(p).stem,
+        artist=tags.get("artist", ""),
+        duration=samples / 12000,
+        bpm=bpm,
+        offset=offset,
+        confidence=confidence,
+        key=key,
+        peaks=peaks,
+    )
+    atomic(dest, data)
     return data
 
-def clip(m,lane,start=0):
-    return dict(id=uid(),path=m['path'],lane=lane,start=start,src=0,length=m['duration'],bpm=m['bpm'],offset=m['offset'],key=m['key'],speed=1,pitch=0,gain=0,fx=[],sync=False,lock=True)
-def duration(c):return c['length']/c['speed']
-def end(c):return c['start']+duration(c)
-def split(c,t):
-    import copy
-    if not c['start']+.01<t<end(c)-.01:raise ValueError('Seek inside the selected clip first.')
-    b=copy.deepcopy(c)
-    n=(t-c['start'])*c['speed']
-    b.update(id=uid(),start=t,length=c['length']-n)
-    if 'Reverse' in c['fx']:c['src']+=b['length']
-    else:b['src']+=n
-    c['length']=n
-    return b
-def anchor(c):
-    return c['start']+(c['offset']-c['src'])/c['speed']
-def align(c,bpm,origin,bars=1):
-    step=60/bpm*bars
-    delta=anchor(c)-origin
-    pos=c['start']+round(delta/step)*step-delta
-    c['start']=max(0,pos+step if pos<-.000001 else pos)
-def sync(c,bpm,origin):
-    if not c['bpm']:raise ValueError('No steady pulse. Set source BPM or use Tap first.')
-    c.update(speed=bpm/c['bpm'],sync=True)
-    align(c,bpm,origin)
 
-FX={'Bass +':'bass=g=6','Bass −':'bass=g=-6','Treble +':'treble=g=5','Clarity':'equalizer=f=3000:t=q:w=1:g=4',
-    'Low pass':'lowpass=f=3500','High pass':'highpass=f=220','Underwater':'lowpass=f=520:p=2',
-    'Radio':'highpass=f=400,lowpass=f=3000','Room':'aecho=0.85:0.8:19|37|61|83:0.28|0.22|0.17|0.12',
-    'Echo':'aecho=0.8:0.8:320:0.45','Distort':'volume=15dB,asoftclip=type=atan','Saturate':'volume=5dB,asoftclip=type=tanh',
-    'Compress':'acompressor=threshold=0.1:ratio=4:makeup=1.4','Level':'dynaudnorm=f=100:g=5','Reverse':'areverse',
-    'Fade in':'afade=t=in:d={fade}','Fade out':'afade=t=out:st={out}:d={fade}'}
-def number(x,low,high):
-    x=float(x)
-    if not low<=x<=high:raise ValueError('Setting outside supported range')
+def clip(m, lane, start=0):
+    return dict(
+        id=uid(),
+        path=m["path"],
+        lane=lane,
+        start=start,
+        src=0,
+        length=m["duration"],
+        bpm=m["bpm"],
+        offset=m["offset"],
+        key=m["key"],
+        speed=1,
+        pitch=0,
+        gain=0,
+        fx=[],
+        sync=False,
+        lock=True,
+    )
+
+
+def duration(c):
+    return c["length"] / c["speed"]
+
+
+def end(c):
+    return c["start"] + duration(c)
+
+
+def split(c, t):
+    import copy
+
+    if not c["start"] + 0.01 < t < end(c) - 0.01:
+        raise ValueError("Seek inside the selected clip first.")
+    b = copy.deepcopy(c)
+    n = (t - c["start"]) * c["speed"]
+    b.update(id=uid(), start=t, length=c["length"] - n)
+    if "Reverse" in c["fx"]:
+        c["src"] += b["length"]
+    else:
+        b["src"] += n
+    c["length"] = n
+    return b
+
+
+def anchor(c):
+    return c["start"] + (c["offset"] - c["src"]) / c["speed"]
+
+
+def align(c, bpm, origin, bars=1):
+    step = 60 / bpm * bars
+    delta = anchor(c) - origin
+    pos = c["start"] + round(delta / step) * step - delta
+    c["start"] = max(0, pos + step if pos < -0.000001 else pos)
+
+
+def sync(c, bpm, origin):
+    if not c["bpm"]:
+        raise ValueError("No steady pulse. Set source BPM or use Tap first.")
+    c.update(speed=bpm / c["bpm"], sync=True)
+    align(c, bpm, origin)
+
+
+FX = {
+    "Bass +": "bass=g=6",
+    "Bass −": "bass=g=-6",
+    "Treble +": "treble=g=5",
+    "Clarity": "equalizer=f=3000:t=q:w=1:g=4",
+    "Low pass": "lowpass=f=3500",
+    "High pass": "highpass=f=220",
+    "Underwater": "lowpass=f=520:p=2",
+    "Radio": "highpass=f=400,lowpass=f=3000",
+    "Room": "aecho=0.85:0.8:19|37|61|83:0.28|0.22|0.17|0.12",
+    "Echo": "aecho=0.8:0.8:320:0.45",
+    "Distort": "volume=15dB,asoftclip=type=atan",
+    "Saturate": "volume=5dB,asoftclip=type=tanh",
+    "Compress": "acompressor=threshold=0.1:ratio=4:makeup=1.4",
+    "Level": "dynaudnorm=f=100:g=5",
+    "Reverse": "areverse",
+    "Fade in": "afade=t=in:d={fade}",
+    "Fade out": "afade=t=out:st={out}:d={fade}",
+}
+
+
+def number(x, low, high):
+    x = float(x)
+    if not low <= x <= high:
+        raise ValueError("Setting outside supported range")
     return x
-def graph(clips,master=0,seek=0,stop=None,rate=44100):
-    args=FF.copy(); parts=[]; labels=''
-    if rate not in (44100,48000):raise ValueError('Invalid rate')
-    for i,c in enumerate(clips):
-        src=number(c['src'],0,86400); size=number(c['length'],.001,86400)
-        start=number(c['start'],0,86400); speed=number(c['speed'],.05,20)
-        pitch=2**(number(c['pitch'],-24,24)/12)*(1 if c['lock'] else speed)
-        d=size/speed
-        if start+d<=seek or (stop is not None and start>=stop):continue
-        idx=args.count('-i')
-        args+=SAFE+['-ss',str(src),'-t',str(size),'-i',str(Path(c['path']).resolve())]
-        chain=[f'aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo','asetpts=PTS-STARTPTS']
-        if speed!=1 or pitch!=1:chain+= [f'rubberband=tempo={speed}:pitch={pitch}',f'apad=whole_dur={d}']
-        chain+=[FX[k].format(fade=min(d/2,c.get('fade',1)),out=d-min(d/2,c.get('fade',1))) for k in c['fx']]
-        chain+=[f'atrim=start={max(0,seek-start)}:end={d}','asetpts=PTS-STARTPTS',f"volume={number(c['gain'],-80,24)}dB",f'adelay={round(max(0,start-seek)*rate)}S:all=1']
-        parts.append(f'[{idx}:a]'+','.join(chain)+f'[c{i}]')
-        labels+=f'[c{i}]'
-    if not parts:raise ValueError('No audible clips here. Rewind or check mute and solo.')
-    parts.append(labels+f"amix=inputs={len(parts)}:normalize=0,volume={number(master,-80,12)}dB,alimiter=limit=0.96:level=0:latency=1[out]")
-    args+=['-filter_complex',';'.join(parts),'-map','[out]','-ar',str(rate)]
-    if stop is not None:args+=['-t',str(number(stop-seek,.001,86400))]
+
+
+def graph(clips, master=0, seek=0, stop=None, rate=44100):
+    args = FF.copy()
+    parts = []
+    labels = ""
+    if rate not in (44100, 48000):
+        raise ValueError("Invalid rate")
+    for i, c in enumerate(clips):
+        src = number(c["src"], 0, 86400)
+        size = number(c["length"], 0.001, 86400)
+        start = number(c["start"], 0, 86400)
+        speed = number(c["speed"], 0.05, 20)
+        pitch = 2 ** (number(c["pitch"], -24, 24) / 12) * (1 if c["lock"] else speed)
+        d = size / speed
+        if start + d <= seek or (stop is not None and start >= stop):
+            continue
+        idx = args.count("-i")
+        args += SAFE + [
+            "-ss",
+            str(src),
+            "-t",
+            str(size),
+            "-i",
+            str(Path(c["path"]).resolve()),
+        ]
+        chain = [
+            f"aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo",
+            "asetpts=PTS-STARTPTS",
+        ]
+        if speed != 1 or pitch != 1:
+            chain += [f"rubberband=tempo={speed}:pitch={pitch}", f"apad=whole_dur={d}"]
+        chain += [
+            FX[k].format(
+                fade=min(d / 2, number(c.get("fade", 1), 0.01, 30)),
+                out=d - min(d / 2, number(c.get("fade", 1), 0.01, 30)),
+            )
+            for k in c["fx"]
+        ]
+        chain += [
+            f"atrim=start={max(0,seek-start)}:end={d}",
+            "asetpts=PTS-STARTPTS",
+            f"volume={number(c['gain'],-80,24)}dB",
+            f"adelay={round(max(0,start-seek)*rate)}S:all=1",
+        ]
+        parts.append(f"[{idx}:a]" + ",".join(chain) + f"[c{i}]")
+        labels += f"[c{i}]"
+    if not parts:
+        raise ValueError("No audible clips here. Rewind or check mute and solo.")
+    parts.append(
+        labels
+        + f"amix=inputs={len(parts)}:normalize=0,volume={number(master,-80,12)}dB,alimiter=limit=0.96:level=0:latency=1[out]"
+    )
+    args += ["-filter_complex", ";".join(parts), "-map", "[out]", "-ar", str(rate)]
+    if stop is not None:
+        args += ["-t", str(number(stop - seek, 0.001, 86400))]
     return args

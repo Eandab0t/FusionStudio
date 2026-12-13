@@ -1,452 +1,1237 @@
 #!/usr/bin/python3
-import sys,time,copy,threading,os,traceback
+import sys, time, copy, threading, os, traceback
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from engine import *
 import jobs
 
-colors=['#66dcca','#9f9aff','#ffad81','#78bafa','#ed8bb8']
-def button(label,fn,tip=None):
-    b=QPushButton(label)
+colors = ["#66dcca", "#9f9aff", "#ffad81", "#78bafa", "#ed8bb8"]
+
+
+def button(label, fn, tip=None):
+    b = QPushButton(label)
     b.setToolTip(tip or label)
     b.setFocusPolicy(Qt.NoFocus)
-    b.clicked.connect(lambda:fn())
+    b.clicked.connect(lambda: fn())
     return b
+
+
 def row(*items):
-    w=QWidget();l=QHBoxLayout(w);l.setContentsMargins(0,0,0,0);l.setSpacing(4)
-    for item in items:l.addWidget(item if isinstance(item,QWidget) else QLabel(item))
+    w = QWidget()
+    l = QHBoxLayout(w)
+    l.setContentsMargins(0, 0, 0, 0)
+    l.setSpacing(4)
+    for item in items:
+        l.addWidget(item if isinstance(item, QWidget) else QLabel(item))
     return w
-def spin(a,b,v,fn=None,dec=2):
-    w=QDoubleSpinBox();w.setDecimals(dec);w.setRange(a,b);w.setValue(v);w.setKeyboardTracking(False)
-    if fn:w.valueChanged.connect(fn)
+
+
+def spin(a, b, v, fn=None, dec=2):
+    w = QDoubleSpinBox()
+    w.setDecimals(dec)
+    w.setRange(a, b)
+    w.setValue(v)
+    w.setKeyboardTracking(False)
+    if fn:
+        w.valueChanged.connect(fn)
     return w
+
+
 def blank():
-    return dict(version=1,clips=[],bpm=120,back='',master=-3,lanes=[dict(name=f'Lane {i+1}',mute=False,solo=False,gain=0) for i in range(16)],files=[])
-def clock(t):return f'{int(t//60):02}:{t%60:05.2f}'
+    return dict(
+        version=1,
+        clips=[],
+        bpm=120,
+        back="",
+        master=-3,
+        lanes=[
+            dict(name=f"Lane {i+1}", mute=False, solo=False, gain=0) for i in range(16)
+        ],
+        files=[],
+    )
+
+
+def clock(t):
+    return f"{int(t//60):02}:{t%60:05.2f}"
+
+
 def guide(w):
-    QMessageBox.information(w,'First mix • Fusion Studio','Drop files on the timeline or Import. Double-click a library row to reuse it.\n\nSelect the backing clip → Set backing. Check the pulse first. Select another clip → Sync. If analysis is uncertain, tap along or enter its original BPM and first beat offset. Check alignment by ear throughout.\n\nOptional Separate uses a locally installed model. Mute the source lane before playing stems.\n\nDrag a clip or its edges. Click ruler to seek. Split, then toggle effects on a section. Space plays. Restart playback to hear changes. Save and Export to a new file.\n\nSpace play/pause · S split · Delete remove · Ctrl+D duplicate · Ctrl+Z/Y undo/redo · Ctrl+O/S open/save · Ctrl+I import.')
+    QMessageBox.information(
+        w,
+        "First mix • Fusion Studio",
+        "Drop files on the timeline or Import. Double-click a library row to reuse it.\n\nSelect the backing clip → Set backing. Check the pulse first. Select another clip → Sync. If analysis is uncertain, tap along or enter its original BPM and first beat offset. Check alignment by ear throughout.\n\nOptional Separate uses a locally installed model. Mute the source lane before playing stems.\n\nDrag a clip or its edges. Click ruler to seek. Split, then toggle effects on a section. Space plays. Restart playback to hear changes. Save and Export to a new file.\n\nSpace play/pause · S split · Delete remove · Ctrl+D duplicate · Ctrl+Z/Y undo/redo · Ctrl+O/S open/save · Ctrl+I import.",
+    )
+
+
 class Library(QTreeWidget):
-    def startDrag(self,actions):
-        data=QMimeData();data.setUrls([QUrl.fromLocalFile(x.data(0,Qt.UserRole)) for x in self.selectedItems()])
-        drag=QDrag(self);drag.setMimeData(data);drag.exec_(Qt.CopyAction)
+    def startDrag(self, actions):
+        data = QMimeData()
+        data.setUrls(
+            [QUrl.fromLocalFile(x.data(0, Qt.UserRole)) for x in self.selectedItems()]
+        )
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        drag.exec_(Qt.CopyAction)
+
+
 class Timeline(QWidget):
-    zoom=48; h=96; drag=None
-    def __init__(self,w):
-        super().__init__();self.w=w;self.setAcceptDrops(True);self.setMouseTracking(True)
-        self.setToolTip('Click ruler to seek • Drag body to move • Drag edge to trim • Ctrl-click for multiple clips')
+    zoom = 48
+    h = 96
+    drag = None
+
+    def __init__(self, w):
+        super().__init__()
+        self.w = w
+        self.setAcceptDrops(True)
+        self.setMouseTracking(True)
+        self.setToolTip(
+            "Click ruler to seek • Drag body to move • Drag edge to trim • Ctrl-click for multiple clips"
+        )
+
     def resizeGrid(self):
-        self.setFixedSize(int(max(50,self.w.total()+20)*self.zoom)+142,42+16*self.h);self.update()
-    def x(self,t):return int(142+t*self.zoom)
-    def rect(self,c):return QRect(self.x(c['start']),45+self.h*c['lane'],max(3,int(duration(c)*self.zoom)),self.h-6)
-    def paintEvent(self,e):
-        p=QPainter(self);w=self.w;r=e.rect();z=self.zoom
-        p.fillRect(r,QColor('#10151e'))
-        for i,l in enumerate(w.d['lanes']):
-            y=42+i*self.h
-            p.fillRect(0,y,140,self.h-1,QColor('#222c3c'))
-            p.setPen(QColor(colors[i%5]));p.drawText(10,y+23,l['name'][:16])
-            p.drawText(10,y+46,('MUTE ' if l['mute'] else '')+('SOLO ' if l['solo'] else '')+str(l['gain'])+' dB')
-            p.setPen(QColor('#293240'));p.drawLine(0,y,self.width(),y)
-        beat=60/w.d['bpm'];origin=w.origin()%(4*beat)
-        for i in range(int((r.left()-142)/z/beat)-5,int((r.right()-142)/z/beat)+2):
-            t=i*beat+origin;x=self.x(t)
-            if x<142:continue
-            p.setPen(QColor('#364357' if i%4==0 else '#1c2633'));p.drawLine(x,40,x,self.height())
-            stride=4*max(1,math.ceil(84/(4*z*beat)))
-            if i%stride==0:
-                p.setPen(QColor('#aab8cd'));p.drawText(x+3,16,clock(t));p.drawText(x+3,34,f'Bar {i//4+1}')
-        if not w.d['clips']:
-            p.setPen(QColor('#aab8ce'));p.drawText(180,94,'Drop a backing track here   •   Add vocals below   •   Select a clip to sync')
-        for c in w.d['clips']:
-            box=self.rect(c)
-            if not box.intersects(r):continue
-            color=QColor(colors[c['lane']%5]);m=w.media.get(c['path'])
-            p.fillRect(box,color.darker(320) if m else QColor('#742934'));p.setPen(QPen(QColor('white') if c['id'] in w.sel else color,2));p.drawRect(box)
-            p.save();p.setClipRect(box);p.setPen(color)
-            p.drawText(box.left()+6,box.top()+17,('★ ' if c['id']==w.d['back'] else '')+(m['title'] if m else 'Missing • '+Path(c['path']).name)+'   '+', '.join(c['fx']))
-            if m:
-                peaks=m['peaks'];center=box.center().y()+9
-                for x in range(max(box.left(),r.left()),min(box.right(),r.right()),2):
-                    t=(x-box.left())/z*c['speed']
-                    a=int((c['src']+(c['length']-t if 'Reverse' in c['fx'] else t))*25)
-                    v=int(max(peaks[max(0,a):a+max(1,math.ceil(50*c['speed']/z))] or [0])*(self.h-32)*.48)
-                    p.drawLine(x,center-v,x,center+v)
-            if c['bpm']:
-                step=60/c['bpm']/c['speed']
-                t=anchor(c)+math.ceil((max(c['start'],(r.left()-142)/z)-anchor(c))/step)*step
-                while t<min(end(c),r.right()/z):
-                    p.drawLine(self.x(t),box.bottom(),self.x(t),box.bottom()-6);t+=step
-            p.restore()
-        p.setPen(QPen(QColor('#ffd46b'),2));p.drawLine(self.x(w.posn),0,self.x(w.posn),self.height())
-    def lane(self,y):return min(15,max(0,(y-42)//self.h))
-    def dragEnterEvent(self,e):
-        if e.mimeData().hasUrls():e.acceptProposedAction()
-    def dropEvent(self,e):
-        self.w.add([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()],self.lane(e.pos().y()),max(0,(e.pos().x()-142)/self.zoom));e.acceptProposedAction()
-    def mousePressEvent(self,e):
-        w=self.w
-        if e.x()<142 and e.y()>42:return w.laneEdit(self.lane(e.y()))
-        for c in reversed(w.d['clips']):
-            b=self.rect(c)
-            if b.contains(e.pos()):
-                if e.modifiers()&Qt.ControlModifier:w.sel.symmetric_difference_update({c['id']})
-                elif c['id'] not in w.sel:w.sel={c['id']}
-                w.refresh()
-                if c['id'] in w.sel:
-                    edge='left' if abs(b.left()-e.x())<6 else 'right' if abs(b.right()-e.x())<6 else ''
-                    self.drag=(e.pos(),c['id'],edge,copy.deepcopy(w.d))
-                return
-        w.seek(max(0,(e.x()-142)/self.zoom))
-    def mouseMoveEvent(self,e):
-        if not self.drag:return
-        pt,k,edge,old=self.drag;w=self.w
-        dx=(e.x()-pt.x())/self.zoom;dy=self.lane(e.y())-self.lane(pt.y())
-        origin=w.origin();step=60/w.d['bpm']*w.snap.currentData()
-        base=next(c for c in old['clips'] if c['id']==k)
-        t=end(base) if edge=='right' else base['start']
-        if step:dx=origin+round((t+dx-origin)/step)*step-t
-        for c,a in zip(w.d['clips'],old['clips']):
-            if c['id'] not in w.sel:continue
-            if not edge:c.update(start=max(0,a['start']+dx),lane=min(15,max(0,a['lane']+dy)))
-            elif c['id']==k:
-                c.update(a)
-                if edge=='left' and .01<dx<duration(a)-.01:c.update(split(c,t+dx),id=k)
-                if edge=='right' and .01<-dx<duration(a)-.01:split(c,t+dx)
+        self.setFixedSize(
+            int(max(50, self.w.total() + 20) * self.zoom) + 142, 42 + 16 * self.h
+        )
         self.update()
-    def mouseReleaseEvent(self,e):
+
+    def x(self, t):
+        return int(142 + t * self.zoom)
+
+    def rect(self, c):
+        return QRect(
+            self.x(c["start"]),
+            45 + self.h * c["lane"],
+            max(3, int(duration(c) * self.zoom)),
+            self.h - 6,
+        )
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        w = self.w
+        r = e.rect()
+        z = self.zoom
+        p.fillRect(r, QColor("#10151e"))
+        for i, l in enumerate(w.d["lanes"]):
+            y = 42 + i * self.h
+            p.fillRect(0, y, 140, self.h - 1, QColor("#222c3c"))
+            p.setPen(QColor(colors[i % 5]))
+            p.drawText(10, y + 23, l["name"][:16])
+            p.drawText(
+                10,
+                y + 46,
+                ("MUTE " if l["mute"] else "")
+                + ("SOLO " if l["solo"] else "")
+                + str(l["gain"])
+                + " dB",
+            )
+            p.setPen(QColor("#293240"))
+            p.drawLine(0, y, self.width(), y)
+        beat = 60 / w.d["bpm"]
+        origin = w.origin() % (4 * beat)
+        for i in range(
+            int((r.left() - 142) / z / beat) - 5, int((r.right() - 142) / z / beat) + 2
+        ):
+            t = i * beat + origin
+            x = self.x(t)
+            if x < 142:
+                continue
+            p.setPen(QColor("#364357" if i % 4 == 0 else "#1c2633"))
+            p.drawLine(x, 40, x, self.height())
+            stride = 4 * max(1, math.ceil(84 / (4 * z * beat)))
+            if i % stride == 0:
+                p.setPen(QColor("#aab8cd"))
+                p.drawText(x + 3, 16, clock(t))
+                p.drawText(x + 3, 34, f"Bar {i//4+1}")
+        if not w.d["clips"]:
+            p.setPen(QColor("#aab8ce"))
+            p.drawText(
+                180,
+                94,
+                "Drop a backing track here   •   Add vocals below   •   Select a clip to sync",
+            )
+        for c in w.d["clips"]:
+            box = self.rect(c)
+            if not box.intersects(r):
+                continue
+            color = QColor(colors[c["lane"] % 5])
+            m = w.media.get(c["path"])
+            p.fillRect(box, color.darker(320) if m else QColor("#742934"))
+            p.setPen(QPen(QColor("white") if c["id"] in w.sel else color, 2))
+            p.drawRect(box)
+            p.save()
+            p.setClipRect(box)
+            p.setPen(color)
+            p.drawText(
+                box.left() + 6,
+                box.top() + 17,
+                ("★ " if c["id"] == w.d["back"] else "")
+                + (m["title"] if m else "Missing • " + Path(c["path"]).name)
+                + "   "
+                + ", ".join(c["fx"]),
+            )
+            if m:
+                peaks = m["peaks"]
+                center = box.center().y() + 9
+                for x in range(
+                    max(box.left(), r.left()), min(box.right(), r.right()), 2
+                ):
+                    t = (x - box.left()) / z * c["speed"]
+                    a = int(
+                        (c["src"] + (c["length"] - t if "Reverse" in c["fx"] else t))
+                        * 25
+                    )
+                    v = int(
+                        max(
+                            peaks[
+                                max(0, a) : a + max(1, math.ceil(50 * c["speed"] / z))
+                            ]
+                            or [0]
+                        )
+                        * (self.h - 32)
+                        * 0.48
+                    )
+                    p.drawLine(x, center - v, x, center + v)
+            if c["bpm"]:
+                step = 60 / c["bpm"] / c["speed"]
+                t = (
+                    anchor(c)
+                    + math.ceil(
+                        (max(c["start"], (r.left() - 142) / z) - anchor(c)) / step
+                    )
+                    * step
+                )
+                while t < min(end(c), r.right() / z):
+                    p.drawLine(self.x(t), box.bottom(), self.x(t), box.bottom() - 6)
+                    t += step
+            p.restore()
+        p.setPen(QPen(QColor("#ffd46b"), 2))
+        p.drawLine(self.x(w.posn), 0, self.x(w.posn), self.height())
+
+    def lane(self, y):
+        return min(15, max(0, (y - 42) // self.h))
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.w.add(
+            [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()],
+            self.lane(e.pos().y()),
+            max(0, (e.pos().x() - 142) / self.zoom),
+        )
+        e.acceptProposedAction()
+
+    def mousePressEvent(self, e):
+        w = self.w
+        if e.x() < 142 and e.y() > 42:
+            return w.laneEdit(self.lane(e.y()))
+        for c in reversed(w.d["clips"]):
+            b = self.rect(c)
+            if b.contains(e.pos()):
+                if e.modifiers() & Qt.ControlModifier:
+                    w.sel.symmetric_difference_update({c["id"]})
+                elif c["id"] not in w.sel:
+                    w.sel = {c["id"]}
+                w.refresh()
+                if c["id"] in w.sel:
+                    edge = (
+                        "left"
+                        if abs(b.left() - e.x()) < 6
+                        else "right" if abs(b.right() - e.x()) < 6 else ""
+                    )
+                    self.drag = (e.pos(), c["id"], edge, copy.deepcopy(w.d))
+                return
+        w.seek(max(0, (e.x() - 142) / self.zoom))
+
+    def mouseMoveEvent(self, e):
+        if not self.drag:
+            return
+        pt, k, edge, old = self.drag
+        w = self.w
+        dx = (e.x() - pt.x()) / self.zoom
+        dy = self.lane(e.y()) - self.lane(pt.y())
+        origin = w.origin()
+        step = 60 / w.d["bpm"] * w.snap.currentData()
+        base = next(c for c in old["clips"] if c["id"] == k)
+        t = end(base) if edge == "right" else base["start"]
+        if step:
+            dx = origin + round((t + dx - origin) / step) * step - t
+        for c, a in zip(w.d["clips"], old["clips"]):
+            if c["id"] not in w.sel:
+                continue
+            if not edge:
+                c.update(
+                    start=max(0, a["start"] + dx), lane=min(15, max(0, a["lane"] + dy))
+                )
+            elif c["id"] == k:
+                c.update(a)
+                if edge == "left" and 0.01 < dx < duration(a) - 0.01:
+                    c.update(split(c, t + dx), id=k)
+                if edge == "right" and 0.01 < -dx < duration(a) - 0.01:
+                    split(c, t + dx)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
         if self.drag:
-            old=self.drag[-1];self.drag=None
-            if old!=self.w.d:self.w.record(old)
+            old = self.drag[-1]
+            self.drag = None
+            if old != self.w.d:
+                self.w.record(old)
+
+
 class Studio(QMainWindow):
-    progress=pyqtSignal(str)
-    done=pyqtSignal(object)
+    progress = pyqtSignal(str)
+    done = pyqtSignal(object)
+
     def __init__(self):
         super().__init__()
-        self.d=blank();self.media={};self.sel=set();self.undo=[];self.redo=[];self.posn=0;self.player=None;self.busy=False;self.taps=[];self.path=None;self.dirty=False
-        self.recovery=CACHE/'recovery.json';CACHE.mkdir(exist_ok=True,parents=True)
-        self.resize(1350,820);self.setWindowTitle('Fusion Studio  •  Untitled')
-        main=QWidget();self.setCentralWidget(main);layout=QVBoxLayout(main)
-        def tools(items):return row(*[button(s,f) for s,f in items])
-        bar=tools([('FUSION   /   New',self.new),('Open',self.open),('Save',self.save),('Save as',lambda:self.save(True)),('+ Import',self.pick),('Analyze',self.reanalyze),('Set backing',self.backing),('Sync',self.syncSelected),('Sync all',lambda:self.syncSelected(True)),('Separate',self.stems),('Split',self.cut),('Undo',self.back),('Redo',lambda:self.back(True)),('Export',self.export),('Guide',lambda:guide(self))])
+        self.d = blank()
+        self.media = {}
+        self.sel = set()
+        self.undo = []
+        self.redo = []
+        self.posn = 0
+        self.player = None
+        self.busy = False
+        self.taps = []
+        self.path = None
+        self.dirty = False
+        self.recovery = CACHE / "recovery.json"
+        CACHE.mkdir(exist_ok=True, parents=True)
+        self.resize(1350, 820)
+        self.setWindowTitle("Fusion Studio  •  Untitled")
+        main = QWidget()
+        self.setCentralWidget(main)
+        layout = QVBoxLayout(main)
+
+        def tools(items):
+            return row(*[button(s, f) for s, f in items])
+
+        bar = tools(
+            [
+                ("FUSION   /   New", self.new),
+                ("Open", self.open),
+                ("Save", self.save),
+                ("Save as", lambda: self.save(True)),
+                ("+ Import", self.pick),
+                ("Analyze", self.reanalyze),
+                ("Set backing", self.backing),
+                ("Sync", self.syncSelected),
+                ("Sync all", lambda: self.syncSelected(True)),
+                ("Separate", self.stems),
+                ("Split", self.cut),
+                ("Undo", self.back),
+                ("Redo", lambda: self.back(True)),
+                ("Export", self.export),
+                ("Guide", lambda: guide(self)),
+            ]
+        )
+        bar.setStyleSheet("QPushButton{font-size:9pt;padding:5px 4px}")
+        for b in bar.findChildren(QPushButton):
+            if b.text() in ("+ Import", "Sync", "Export"):
+                b.setObjectName("hot")
         layout.addWidget(bar)
-        self.lib=Library();self.lib.setHeaderLabels(['Song • double-click to add','Artist','Time','BPM','Pulse score','Key','Format','Status'])
-        self.lib.setColumnWidth(0,270);self.lib.setSortingEnabled(True);self.lib.setDragEnabled(True);self.lib.setSelectionMode(QAbstractItemView.ExtendedSelection);self.lib.setRootIsDecorated(False);self.lib.setMaximumHeight(150)
-        self.lib.itemDoubleClicked.connect(lambda item,col:self.add([item.data(0,Qt.UserRole)]))
-        self.find=QLineEdit();self.find.setPlaceholderText('Search library');self.find.textChanged.connect(self.filter)
-        layout.addWidget(row(self.find,button('Preview song',self.preview),button('Relink missing',self.relink),QLabel('Drop audio onto a lane   •   Click lane name for mix controls')))
+        self.lib = Library()
+        self.lib.setHeaderLabels(
+            [
+                "Song • double-click to add",
+                "Artist",
+                "Time",
+                "BPM",
+                "Pulse score",
+                "Key",
+                "Format",
+                "Status",
+            ]
+        )
+        self.lib.setColumnWidth(0, 270)
+        self.lib.setSortingEnabled(True)
+        self.lib.setDragEnabled(True)
+        self.lib.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.lib.setRootIsDecorated(False)
+        self.lib.setMaximumHeight(150)
+        self.lib.itemDoubleClicked.connect(
+            lambda item, col: self.add([item.data(0, Qt.UserRole)])
+        )
+        self.find = QLineEdit()
+        self.find.setPlaceholderText("Search library")
+        self.find.textChanged.connect(self.filter)
+        layout.addWidget(
+            row(
+                self.find,
+                button("Preview song", self.preview),
+                button("Relink missing", self.relink),
+                QLabel("Drop audio onto a lane   •   Click lane name for mix controls"),
+            )
+        )
         layout.addWidget(self.lib)
-        self.bpm=spin(30,300,120,self.tempo);self.master=spin(-60,12,-3,lambda x:self.edit(lambda:self.d.update(master=x)),1)
-        self.clock=QLabel();self.snap=QComboBox()
-        for s,n in [('Free',0),('¼ beat',.25),('Beat',1),('Bar',4)]:self.snap.addItem(s,n)
-        self.follow=QCheckBox('Follow');self.follow.setChecked(True)
-        self.tl=Timeline(self);self.scroll=QScrollArea();self.scroll.setWidget(self.tl)
-        layout.addWidget(row(tools([('|◀',lambda:self.seek(0)),('−5s',lambda:self.seek(max(0,self.posn-5))),('▶ Play / Pause',self.play),('Stop',self.stop),('+5s',lambda:self.seek(self.posn+5))]),self.clock,'BPM',self.bpm,'Mix dB',self.master,'Snap',self.snap,self.follow,button('−',lambda:self.zoom(.7)),button('+',lambda:self.zoom(1.4)),button('Height',self.heightToggle)))
-        body=QHBoxLayout();layout.addLayout(body,1);body.addWidget(self.scroll,1)
-        self.panel=QScrollArea();self.panel.setFixedWidth(315);self.panel.setWidgetResizable(True);body.addWidget(self.panel)
-        self.msg=QLabel('Import a backing track, then select Set backing.');self.msg.setWordWrap(True)
-        self.cancelBtn=button('Cancel job',lambda:self.cancel.set());self.cancelBtn.hide()
-        layout.addWidget(row(self.msg,self.cancelBtn))
-        self.progress.connect(self.msg.setText);self.done.connect(self.finish)
-        for seq,fn in [('Space',self.play),('S',self.cut),('Delete',self.remove),('Ctrl+D',self.duplicate),('Ctrl+Z',self.back),('Ctrl+Y',lambda:self.back(True)),('Ctrl+S',self.save),('Ctrl+O',self.open),('Ctrl+I',self.pick),('Ctrl+C',self.copy),('Ctrl+V',self.paste)]:
-            QShortcut(QKeySequence(seq),self,activated=fn)
-        self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(40)
+        self.bpm = spin(30, 300, 120, self.tempo)
+        self.master = spin(
+            -60, 12, -3, lambda x: self.edit(lambda: self.d.update(master=x)), 1
+        )
+        self.clock = QLabel()
+        self.snap = QComboBox()
+        for s, n in [("Free", 0), ("¼ beat", 0.25), ("Beat", 1), ("Bar", 4)]:
+            self.snap.addItem(s, n)
+        self.loop = QCheckBox("Loop clip")
+        self.loop.setToolTip("Repeat the arrangement within the selected clip bounds")
+        self.follow = QCheckBox("Follow")
+        self.follow.setChecked(True)
+        self.tl = Timeline(self)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.tl)
+        layout.addWidget(
+            row(
+                tools(
+                    [
+                        ("|◀", lambda: self.seek(0)),
+                        ("−5s", lambda: self.seek(max(0, self.posn - 5))),
+                        ("▶ Play / Pause", self.play),
+                        ("Stop", self.stop),
+                        ("+5s", lambda: self.seek(self.posn + 5)),
+                    ]
+                ),
+                self.clock,
+                "BPM",
+                self.bpm,
+                "Mix dB",
+                self.master,
+                "Snap",
+                self.snap,
+                self.loop,
+                self.follow,
+                button("−", lambda: self.zoom(0.7)),
+                button("+", lambda: self.zoom(1.4)),
+                button("Height", self.heightToggle),
+            )
+        )
+        body = QHBoxLayout()
+        layout.addLayout(body, 1)
+        body.addWidget(self.scroll, 1)
+        self.panel = QScrollArea()
+        self.panel.setFixedWidth(340)
+        self.panel.setWidgetResizable(True)
+        self.panel.setObjectName("inspector")
+        body.addWidget(self.panel)
+        self.msg = QLabel("Import a backing track, then select Set backing.")
+        self.msg.setWordWrap(True)
+        self.msg.setMaximumHeight(52)
+        self.cancelBtn = button("Cancel job", lambda: self.cancel.set())
+        self.cancelBtn.hide()
+        layout.addWidget(row(self.msg, self.cancelBtn))
+        self.progress.connect(self.msg.setText)
+        self.done.connect(self.finish)
+        for seq, fn in [
+            ("Space", self.play),
+            ("S", self.cut),
+            ("Delete", self.remove),
+            ("Ctrl+D", self.duplicate),
+            ("Ctrl+Z", self.back),
+            ("Ctrl+Y", lambda: self.back(True)),
+            ("Ctrl+S", self.save),
+            ("Ctrl+O", self.open),
+            ("Ctrl+I", self.pick),
+            ("Ctrl+C", self.copy),
+            ("Ctrl+V", self.paste),
+        ]:
+            QShortcut(QKeySequence(seq), self, activated=fn)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(40)
         self.refresh()
-    def zoom(self,f):
-        self.tl.zoom=min(400,max(4,self.tl.zoom*f));self.tl.resizeGrid();self.scroll.ensureVisible(self.tl.x(self.posn),50)
+
+    def zoom(self, f):
+        self.tl.zoom = min(400, max(4, self.tl.zoom * f))
+        self.tl.resizeGrid()
+        self.scroll.ensureVisible(self.tl.x(self.posn), 50)
+
     def heightToggle(self):
-        self.tl.h=140 if self.tl.h==96 else 64 if self.tl.h==140 else 96;self.tl.resizeGrid()
-    def selected(self):return [c for c in self.d['clips'] if c['id'] in self.sel]
+        self.tl.h = 140 if self.tl.h == 96 else 64 if self.tl.h == 140 else 96
+        self.tl.resizeGrid()
+
+    def selected(self):
+        return [c for c in self.d["clips"] if c["id"] in self.sel]
+
     def one(self):
-        if len(self.selected())!=1:raise ValueError('Select one clip first.')
+        if len(self.selected()) != 1:
+            raise ValueError("Select one clip first.")
         return self.selected()[0]
-    def origin(self):return next((anchor(c) for c in self.d['clips'] if c['id']==self.d['back']),0)
-    def total(self):return max([end(c) for c in self.d['clips']]+[0])
-    def record(self,old):
-        self.undo=(self.undo+[old])[-80:];self.redo=[];self.changed()
+
+    def origin(self):
+        return next(
+            (anchor(c) for c in self.d["clips"] if c["id"] == self.d["back"]), 0
+        )
+
+    def total(self):
+        return max([end(c) for c in self.d["clips"]] + [0])
+
+    def record(self, old):
+        self.undo = (self.undo + [old])[-80:]
+        self.redo = []
+        self.changed()
+
     def changed(self):
-        self.dirty=True;atomic(self.recovery,self.d);self.refresh()
-        if self.player:self.msg.setText('Restart playback to hear edits.')
-    def edit(self,fn):
-        old=copy.deepcopy(self.d)
-        try:fn()
-        except Exception:self.d=old;self.refresh();raise
-        if old!=self.d:self.record(old)
-    def back(self,redo=False):
-        src,dst=(self.redo,self.undo) if redo else (self.undo,self.redo)
-        if src:dst.append(self.d);self.d=src.pop();self.changed()
+        self.dirty = True
+        atomic(self.recovery, self.d)
+        self.refresh()
+        if self.player:
+            self.msg.setText("Restart playback to hear edits.")
+
+    def edit(self, fn):
+        old = copy.deepcopy(self.d)
+        try:
+            fn()
+        except Exception:
+            self.d = old
+            self.refresh()
+            raise
+        if old != self.d:
+            self.record(old)
+
+    def back(self, redo=False):
+        src, dst = (self.redo, self.undo) if redo else (self.undo, self.redo)
+        if src:
+            dst.append(self.d)
+            self.d = src.pop()
+            self.changed()
+
     def filter(self):
         for i in range(self.lib.topLevelItemCount()):
-            it=self.lib.topLevelItem(i);it.setHidden(self.find.text().lower() not in (it.text(0)+' '+it.text(1)).lower())
+            it = self.lib.topLevelItem(i)
+            it.setHidden(
+                self.find.text().lower() not in (it.text(0) + " " + it.text(1)).lower()
+            )
+
     def refresh(self):
-        self.sel.intersection_update(c['id'] for c in self.d['clips'])
-        for box,val in [(self.bpm,self.d['bpm']),(self.master,self.d['master'])]:
-            box.blockSignals(True);box.setValue(val);box.blockSignals(False)
-        self.tl.resizeGrid();self.lib.clear()
-        for path in self.d['files']:
-            m=self.media.get(path)
-            fields=[m['title'],m['artist'],clock(m['duration']),str(m['bpm'] or 'Tap BPM'),str(m['confidence']),m['key'],Path(path).suffix,'Stem' if str(CACHE/'stems') in path else 'Ready'] if m else [Path(path).name]+['']*6+['Unavailable']
-            it=QTreeWidgetItem(fields);it.setData(0,Qt.UserRole,path);self.lib.addTopLevelItem(it)
+        self.sel.intersection_update(c["id"] for c in self.d["clips"])
+        for box, val in [(self.bpm, self.d["bpm"]), (self.master, self.d["master"])]:
+            box.blockSignals(True)
+            box.setValue(val)
+            box.blockSignals(False)
+        self.tl.resizeGrid()
+        self.lib.clear()
+        for path in self.d["files"]:
+            m = self.media.get(path)
+            fields = (
+                [
+                    m["title"],
+                    m["artist"],
+                    clock(m["duration"]),
+                    str(m["bpm"] or "Tap BPM"),
+                    str(m["confidence"]),
+                    m["key"],
+                    Path(path).suffix,
+                    "Stem" if str(CACHE / "stems") in path else "Ready",
+                ]
+                if m
+                else [Path(path).name] + [""] * 6 + ["Unavailable"]
+            )
+            it = QTreeWidgetItem(fields)
+            it.setData(0, Qt.UserRole, path)
+            self.lib.addTopLevelItem(it)
         self.filter()
-        old=self.panel.takeWidget()
-        if old:old.deleteLater()
-        p=QWidget();self.panel.setWidget(p);l=QVBoxLayout(p);l.setSpacing(5)
-        add=l.addWidget;cs=self.selected()
+        old = self.panel.takeWidget()
+        if old:
+            old.deleteLater()
+        p = QWidget()
+        self.panel.setWidget(p)
+        l = QVBoxLayout(p)
+        l.setSpacing(5)
+        add = l.addWidget
+        cs = self.selected()
         if not cs:
-            add(QLabel('FIRST MIX'));add(QLabel('1    Import songs\n2    Select a backing clip\n3    Set backing → Sync other clips\n4    Split and add quick effects\n5    Play → Save → Export'))
-            add(button('Open beginner guide',lambda:guide(self)));l.addStretch();return
-        add(row(button('Duplicate',self.duplicate),button('Delete',self.remove)))
-        if len(cs)>1:add(QLabel(f'{len(cs)} clips selected • drag together'));l.addStretch();return
-        c=cs[0]
-        def put(**kw):self.edit(lambda:c.update(kw))
-        def field(key,a,b,dec=2):
+            add(QLabel("FIRST MIX"))
+            add(
+                QLabel(
+                    "1    Import songs\n2    Select a backing clip\n3    Set backing → Sync other clips\n4    Split and add quick effects\n5    Play → Save → Export"
+                )
+            )
+            add(button("Open beginner guide", lambda: guide(self)))
+            l.addStretch()
+            return
+        add(row(button("Duplicate", self.duplicate), button("Delete", self.remove)))
+        if len(cs) > 1:
+            add(QLabel(f"{len(cs)} clips selected • drag together"))
+            l.addStretch()
+            return
+        c = cs[0]
+
+        def put(**kw):
+            self.edit(lambda: c.update(kw))
+
+        def field(key, a, b, dec=2):
             def apply(x):
-                if key=='speed' or key=='bpm':put(**{key:x,'sync':False})
-                else:put(**{key:x})
-            return spin(a,b,c.get(key,1),apply,dec)
-        add(QLabel(f"CLIP    {clock(duration(c))}    •    {c['bpm']*c['speed']:.2f} BPM"))
-        add(row('Start s',field('start',0,86400,3),'dB',field('gain',-60,18,1)))
-        add(row('Source BPM',field('bpm',0,600),button('Tap',self.tap)))
-        add(row(button('½',lambda:put(bpm=c['bpm']/2,sync=False)),button('×2',lambda:put(bpm=min(600,c['bpm']*2),sync=False)),button('Beat',lambda:self.edit(lambda:align(c,self.d['bpm'],self.origin()))),button('Bar',lambda:self.edit(lambda:align(c,self.d['bpm'],self.origin(),4)))))
-        add(row('First beat s',field('offset',0,86400,3),'Speed ×',field('speed',.05,20,4)))
-        lock=QCheckBox('Keep pitch');lock.setChecked(c['lock']);lock.clicked.connect(lambda x:put(lock=x))
-        add(row(lock,'Pitch st',field('pitch',-24,24)))
-        key=QComboBox();key.addItems(['?']+NOTES);key.setCurrentText(c['key']);key.currentTextChanged.connect(lambda x:put(key=x))
-        add(row('Key',key,button('Match key',self.match),button('Reset rate',lambda:put(speed=1,pitch=0,sync=False))))
-        add(row('QUICK EFFECTS',button('Clear',lambda:put(fx=[])),'Fade s',field('fade',.01,30)))
-        def toggle(k):put(fx=[f for f in c['fx'] if f!=k] if k in c['fx'] else c['fx']+[k])
-        g=QGridLayout();l.addLayout(g)
-        for i,k in enumerate(FX):
-            b=button(k,lambda k=k:toggle(k),FX[k]);b.setCheckable(True);b.setChecked(k in c['fx']);g.addWidget(b,i//3,i%3)
-        add(button('Mark vocals only' if not c.get('vocal') else 'Vocals only ✓',lambda:put(vocal=not c.get('vocal'))));l.addStretch()
+                if key == "speed" or key == "bpm":
+                    put(**{key: x, "sync": False})
+                else:
+                    put(**{key: x})
+
+            return spin(a, b, c.get(key, 1), apply, dec)
+
+        add(
+            QLabel(
+                f"CLIP    {clock(duration(c))}    •    {c['bpm']*c['speed']:.2f} BPM"
+            )
+        )
+        add(
+            row("Start s", field("start", 0, 86400, 3), "dB", field("gain", -60, 18, 1))
+        )
+        add(row("Source BPM", field("bpm", 0, 600), button("Tap", self.tap)))
+        add(
+            row(
+                button("½", lambda: put(bpm=c["bpm"] / 2, sync=False)),
+                button("×2", lambda: put(bpm=min(600, c["bpm"] * 2), sync=False)),
+                button(
+                    "Beat",
+                    lambda: self.edit(lambda: align(c, self.d["bpm"], self.origin())),
+                ),
+                button(
+                    "Bar",
+                    lambda: self.edit(
+                        lambda: align(c, self.d["bpm"], self.origin(), 4)
+                    ),
+                ),
+            )
+        )
+        add(row("First beat s", field("offset", 0, 86400, 3)))
+        add(
+            row(
+                "Speed ×",
+                field("speed", 0.05, 20, 4),
+                button(
+                    "Unsync" if c["sync"] else "Sync",
+                    lambda: put(sync=False) if c["sync"] else self.syncSelected(),
+                ),
+            )
+        )
+        lock = QCheckBox("Keep pitch")
+        lock.setChecked(c["lock"])
+        lock.clicked.connect(lambda x: put(lock=x))
+        add(row(lock, "Pitch st", field("pitch", -24, 24)))
+        key = QComboBox()
+        key.addItems(["?"] + NOTES)
+        key.setCurrentText(c["key"])
+        key.currentTextChanged.connect(lambda x: put(key=x))
+        shift = c["pitch"] + (0 if c["lock"] else 12 * math.log2(c["speed"]))
+        current = (
+            "?"
+            if c["key"] == "?"
+            else KEYS[(NOTES.index(c["key"]) + round(shift)) % 12]
+            + ("m" if c["key"].endswith("m") else "")
+        )
+        add(row("Key", key, "→ " + current, button("Match key", self.match)))
+        add(
+            row(
+                button("Reset rate", lambda: put(speed=1, pitch=0, sync=False)),
+                button("Copy FX", lambda: setattr(self, "fxcopy", list(c["fx"]))),
+                (
+                    button("Paste FX", lambda: put(fx=list(self.fxcopy)))
+                    if hasattr(self, "fxcopy")
+                    else button("Repeat", self.duplicate)
+                ),
+            )
+        )
+        add(
+            row(
+                "QUICK EFFECTS",
+                button("Clear", lambda: put(fx=[])),
+                "Fade s",
+                field("fade", 0.01, 30),
+            )
+        )
+
+        def toggle(k):
+            put(fx=[f for f in c["fx"] if f != k] if k in c["fx"] else c["fx"] + [k])
+
+        g = QGridLayout()
+        l.addLayout(g)
+        for i, k in enumerate(FX):
+            b = button(k, lambda k=k: toggle(k), FX[k])
+            b.setCheckable(True)
+            b.setChecked(k in c["fx"])
+            g.addWidget(b, i // 3, i % 3)
+        add(
+            button(
+                "Mark vocals only" if not c.get("vocal") else "Vocals only ✓",
+                lambda: put(vocal=not c.get("vocal")),
+            )
+        )
+        l.addStretch()
+
     def tap(self):
-        now=time.monotonic()
-        if self.taps and now-self.taps[-1]>2:self.taps=[]
-        self.taps=(self.taps+[now])[-9:]
-        if len(self.taps)>1:self.edit(lambda:self.one().update(bpm=min(600,round(60*(len(self.taps)-1)/(now-self.taps[0]),2)),sync=False))
-        self.msg.setText(f'{len(self.taps)} taps • keep tapping')
+        now = time.monotonic()
+        if self.taps and now - self.taps[-1] > 2:
+            self.taps = []
+        self.taps = (self.taps + [now])[-9:]
+        if len(self.taps) > 1:
+            self.edit(
+                lambda: self.one().update(
+                    bpm=min(
+                        600, round(60 * (len(self.taps) - 1) / (now - self.taps[0]), 2)
+                    ),
+                    sync=False,
+                )
+            )
+        self.msg.setText(f"{len(self.taps)} taps • keep tapping")
+
     def match(self):
-        c=self.one();b=next((x for x in self.d['clips'] if x['id']==self.d['back']),None)
-        if not b or '?' in (b['key'],c['key']):raise ValueError('Set backing and check both keys first.')
-        shift=(NOTES.index(b['key'])-NOTES.index(c['key'])+b['pitch']+6)%12-6
-        if self.ask(f'Set pitch to {shift:+.2f} semitones to match the tonic? Major/minor may differ.'):self.edit(lambda:c.update(pitch=shift,lock=True))
+        c = self.one()
+        b = next((x for x in self.d["clips"] if x["id"] == self.d["back"]), None)
+        if not b or "?" in (b["key"], c["key"]):
+            raise ValueError("Set backing and check both keys first.")
+        shift = (
+            NOTES.index(b["key"]) - NOTES.index(c["key"]) + b["pitch"] + 6
+        ) % 12 - 6
+        if self.ask(
+            f"Set pitch to {shift:+.2f} semitones to match the tonic? Major/minor may differ."
+        ):
+            self.edit(lambda: c.update(pitch=shift, lock=True))
+
     def backing(self):
-        c=self.one();b=c['bpm']*c['speed']
-        if not 30<=b<=300:raise ValueError('Enter a reliable source BPM first (30–300).')
-        self.edit(lambda:self.d.update(back=c['id'],bpm=b))
-    def tempo(self,x):
+        c = self.one()
+        b = c["bpm"] * c["speed"]
+        if not 30 <= b <= 300:
+            raise ValueError("Enter a reliable source BPM first (30–300).")
+        self.edit(
+            lambda: (
+                self.d.update(back=c["id"]),
+                c.update(sync=False),
+                [x.update(speed=b / x["bpm"]) for x in self.d["clips"] if x["sync"]],
+                self.d.update(bpm=b),
+            )
+        )
+
+    def tempo(self, x):
         def change():
-            self.d['bpm']=x
-            for c in self.d['clips']:
-                if c['sync'] and c['id']!=self.d['back']:c['speed']=x/c['bpm']
+            self.d["bpm"] = x
+            for c in self.d["clips"]:
+                if c["sync"] and c["id"] != self.d["back"]:
+                    c["speed"] = x / c["bpm"]
+
         self.edit(change)
-    def syncSelected(self,allclips=False):
-        cs=[c for c in (self.d['clips'] if allclips else self.selected()) if c['id']!=self.d['back']]
-        if not cs:raise ValueError('Select a clip other than the backing.')
-        if any(c['bpm'] and not .8<=self.d['bpm']/c['bpm']<=1.25 for c in cs) and not self.ask('Large stretch may sound rough. Check half/double BPM. Continue?'):return
-        self.edit(lambda:[sync(c,self.d['bpm'],self.origin()) for c in cs])
-        self.msg.setText('Aligned to nearest beat. Check drift by ear, especially on vocals.')
+
+    def syncSelected(self, allclips=False):
+        cs = [
+            c
+            for c in (self.d["clips"] if allclips else self.selected())
+            if c["id"] != self.d["back"]
+        ]
+        if not cs:
+            raise ValueError("Select a clip other than the backing.")
+        if any(
+            c["bpm"] and not 0.8 <= self.d["bpm"] / c["bpm"] <= 1.25 for c in cs
+        ) and not self.ask(
+            "Large stretch may sound rough. Check half/double BPM. Continue?"
+        ):
+            return
+        self.edit(lambda: [sync(c, self.d["bpm"], self.origin()) for c in cs])
+        self.msg.setText(
+            "Aligned to nearest beat. Check drift by ear, especially on vocals."
+        )
+
     def cut(self):
         def do():
-            b=split(self.one(),self.posn);self.d['clips'].append(b);self.sel={b['id']}
+            b = split(self.one(), self.posn)
+            self.d["clips"].append(b)
+            self.sel = {b["id"]}
+
         self.edit(do)
-    def remove(self):self.edit(lambda:self.d.update(clips=[c for c in self.d['clips'] if c['id'] not in self.sel]))
-    def copy(self):self.copied=copy.deepcopy(self.selected())
-    def paste(self,t=None):
-        cs=copy.deepcopy(getattr(self,'copied',[]))
-        if not cs:return
-        delta=(self.posn if t is None else t)-min(c['start'] for c in cs)
-        for c in cs:c.update(id=uid(),start=max(0,c['start']+delta))
-        self.sel={c['id'] for c in cs};self.edit(lambda:self.d['clips'].extend(cs))
+
+    def remove(self):
+        self.edit(
+            lambda: self.d.update(
+                clips=[c for c in self.d["clips"] if c["id"] not in self.sel]
+            )
+        )
+
+    def copy(self):
+        self.copied = copy.deepcopy(self.selected())
+
+    def paste(self, t=None):
+        cs = copy.deepcopy(getattr(self, "copied", []))
+        if not cs:
+            return
+        delta = (self.posn if t is None else t) - min(c["start"] for c in cs)
+        for c in cs:
+            c.update(id=uid(), start=max(0, c["start"] + delta))
+        self.sel = {c["id"] for c in cs}
+        self.edit(lambda: self.d["clips"].extend(cs))
+
     def duplicate(self):
         self.copy()
-        if self.copied:self.paste(max(map(end,self.copied)))
-    def dialog(self,title,fields):
-        d=QDialog(self);d.setWindowTitle(title);l=QFormLayout(d);boxes=[]
-        for label,val in fields:
-            if isinstance(val,list):b=QComboBox();b.addItems(val)
-            elif isinstance(val,bool):b=QCheckBox();b.setChecked(val)
-            elif isinstance(val,tuple):b=spin(*val)
-            else:b=QLineEdit(val)
-            boxes.append(b);l.addRow(label,b)
-        ok=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel);ok.accepted.connect(d.accept);ok.rejected.connect(d.reject);l.addRow(ok)
-        if d.exec_():return [b.currentText() if isinstance(b,QComboBox) else b.isChecked() if isinstance(b,QCheckBox) else b.value() if isinstance(b,QDoubleSpinBox) else b.text() for b in boxes]
-    def laneEdit(self,i):
-        lane=self.d['lanes'][i];r=self.dialog('Lane mix',[('Name',lane['name']),('Mute',lane['mute']),('Solo',lane['solo']),('Gain dB',(-60,6,lane['gain']))])
-        if r:self.edit(lambda:lane.update(zip(['name','mute','solo','gain'],r)))
-    def job(self,fn,callback,cancellable=False):
-        if self.busy:raise ValueError('Finish the current job first.')
-        self.busy=True;self.cancel=threading.Event();self.callback=callback;self.cancelBtn.setVisible(cancellable)
-        self.msg.setText('Working locally…')
-        def worker():
-            try:r=fn()
-            except Exception as exc:r=exc
-            self.done.emit(r)
-        threading.Thread(target=worker,daemon=True).start()
-    def finish(self,r):
-        self.busy=False;self.cancelBtn.hide()
-        if self.cancel.is_set():self.msg.setText('Job cancelled');return
-        if isinstance(r,Exception):self.msg.setText('Job failed');QMessageBox.warning(self,'Processing failed',str(r));return
-        self.msg.setText('Done');self.callback(r)
-    def pick(self):
-        self.add(QFileDialog.getOpenFileNames(self,'Import audio','','Audio (*.wav *.mp3 *.ogg *.flac *.WAV *.MP3 *.OGG *.FLAC)')[0])
-    def add(self,paths,lane=None,t=0,mode='add',replace=None):
-        if not paths:return
-        def work():
-            results=[];errors=[]
-            for i,p in enumerate(paths):
-                self.progress.emit(f'Analyzing {i+1}/{len(paths)}  •  {Path(p).name}')
-                try:results.append(analyze(p,mode=='refresh'))
-                except Exception as e:errors.append(Path(p).name+': '+str(e)[:160])
-            return results,errors
-        def complete(result):
-            ms,errors=result
-            for m in ms:self.media[m['path']]=m
-            def insert():
-                ids=set()
-                for i,m in enumerate(ms):
-                    p=m['path']
-                    if p not in self.d['files']:self.d['files'].append(p)
-                    if mode=='add':
-                        used={c['lane'] for c in self.d['clips']}
-                        n=min(15,lane+i) if lane is not None else next((j for j in range(16) if j not in used),15)
-                        c=clip(m,n,t);self.d['clips'].append(c);ids.add(c['id'])
-                    elif mode=='refresh':
-                        for c in self.d['clips']:
-                            if c['path']==p:c.update(bpm=m['bpm'],offset=m['offset'],key=m['key'],sync=False)
-                    elif replace:
-                        for c in self.d['clips']:
-                            if c['path']==replace:
-                                if c['src']+c['length']>m['duration']+.01:raise ValueError('Replacement is too short.')
-                                c['path']=p
-                        self.d['files'].remove(replace)
-                if ids:self.sel=ids
-            if mode!='load':self.edit(insert)
-            self.refresh()
-            if errors:QMessageBox.warning(self,'Missing or unsupported audio','\n'.join(errors)+'\nSelect unavailable rows and use Relink missing.')
-            elif any(m['confidence']<.25 for m in ms):self.msg.setText('Weak pulse. Enter source BPM or tap along, then adjust First beat.')
-        self.job(work,complete)
-    def reanalyze(self):
-        paths={i.data(0,Qt.UserRole) for i in self.lib.selectedItems()} or {c['path'] for c in self.selected()}
-        if paths and self.ask('Replace source BPM, offset and key corrections for these files?'):self.add(list(paths),mode='refresh')
-    def relink(self):
-        it=self.lib.currentItem()
-        if not it or it.data(0,Qt.UserRole) in self.media:raise ValueError('Select an unavailable library row.')
-        p=QFileDialog.getOpenFileName(self,'Find original audio')[0]
-        if p:self.add([p],mode='replace',replace=it.data(0,Qt.UserRole))
-    def stems(self):
-        c=self.one()
-        if c.get('vocal'):raise ValueError('Already marked vocals only. No separation needed.')
-        r=self.dialog('Separate full source • local CPU',[('Output',['Vocals','Instrumental','Both','Four stems']),('Quality',['Balanced','Fast','High'])])
+        if self.copied:
+            self.paste(max(map(end, self.copied)))
+
+    def dialog(self, title, fields):
+        d = QDialog(self)
+        d.setWindowTitle(title)
+        l = QFormLayout(d)
+        boxes = []
+        for label, val in fields:
+            if isinstance(val, list):
+                b = QComboBox()
+                b.addItems(val)
+            elif isinstance(val, bool):
+                b = QCheckBox()
+                b.setChecked(val)
+            elif isinstance(val, tuple):
+                b = spin(*val)
+            else:
+                b = QLineEdit(val)
+            boxes.append(b)
+            l.addRow(label, b)
+        ok = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        ok.accepted.connect(d.accept)
+        ok.rejected.connect(d.reject)
+        l.addRow(ok)
+        if d.exec_():
+            return [
+                (
+                    b.currentText()
+                    if isinstance(b, QComboBox)
+                    else (
+                        b.isChecked()
+                        if isinstance(b, QCheckBox)
+                        else b.value() if isinstance(b, QDoubleSpinBox) else b.text()
+                    )
+                )
+                for b in boxes
+            ]
+
+    def laneEdit(self, i):
+        lane = self.d["lanes"][i]
+        r = self.dialog(
+            "Lane mix",
+            [
+                ("Name", lane["name"]),
+                ("Mute", lane["mute"]),
+                ("Solo", lane["solo"]),
+                ("Gain dB", (-60, 6, lane["gain"])),
+            ],
+        )
         if r:
-            t=max(0,c['start']-c['src']/c['speed'])
-            self.job(lambda:jobs.separate(c['path'],*r,self.cancel,self.progress.emit),lambda paths:self.add(paths,None,t),True)
+            self.edit(lambda: lane.update(zip(["name", "mute", "solo", "gain"], r)))
+
+    def job(self, fn, callback, cancellable=False):
+        if self.busy:
+            raise ValueError("Finish the current job first.")
+        self.busy = True
+        self.cancel = threading.Event()
+        self.callback = callback
+        self.cancelBtn.setVisible(cancellable)
+        self.msg.setText("Working locally…")
+
+        def worker():
+            try:
+                r = fn()
+            except Exception as exc:
+                r = exc
+            self.done.emit(r)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def finish(self, r):
+        self.busy = False
+        self.cancelBtn.hide()
+        if self.cancel.is_set():
+            self.msg.setText("Job cancelled")
+            return
+        if isinstance(r, Exception):
+            self.msg.setText("Job failed")
+            QMessageBox.warning(self, "Processing failed", str(r))
+            return
+        self.msg.setText("Done")
+        self.callback(r)
+
+    def pick(self):
+        self.add(
+            QFileDialog.getOpenFileNames(
+                self,
+                "Import audio",
+                "",
+                "Audio (*.wav *.mp3 *.ogg *.flac *.WAV *.MP3 *.OGG *.FLAC)",
+            )[0]
+        )
+
+    def add(self, paths, lane=None, t=0, mode="add", replace=None):
+        if not paths:
+            return
+
+        def work():
+            results = []
+            errors = []
+            for i, p in enumerate(paths):
+                if self.cancel.is_set():
+                    break
+                self.progress.emit(f"Analyzing {i+1}/{len(paths)}  •  {Path(p).name}")
+                try:
+                    results.append(analyze(p, mode == "refresh", self.cancel))
+                except Exception as e:
+                    errors.append(Path(p).name + ": " + str(e)[:160])
+            return results, errors
+
+        def complete(result):
+            ms, errors = result
+            for m in ms:
+                self.media[m["path"]] = m
+
+            def insert():
+                ids = set()
+                for i, m in enumerate(ms):
+                    p = m["path"]
+                    if p not in self.d["files"]:
+                        self.d["files"].append(p)
+                    if mode == "add":
+                        used = {c["lane"] for c in self.d["clips"]}
+                        n = (
+                            min(15, lane + i)
+                            if lane is not None
+                            else next((j for j in range(16) if j not in used), 15)
+                        )
+                        c = clip(m, n, t)
+                        self.d["clips"].append(c)
+                        ids.add(c["id"])
+                    elif mode == "refresh":
+                        for c in self.d["clips"]:
+                            if c["path"] == p:
+                                c.update(
+                                    bpm=m["bpm"],
+                                    offset=m["offset"],
+                                    key=m["key"],
+                                    sync=False,
+                                )
+                    elif replace:
+                        for c in self.d["clips"]:
+                            if c["path"] == replace:
+                                if c["src"] + c["length"] > m["duration"] + 0.01:
+                                    raise ValueError("Replacement is too short.")
+                                c["path"] = p
+                        self.d["files"].remove(replace)
+                if ids:
+                    self.sel = ids
+
+            if mode != "load":
+                self.edit(insert)
+            self.refresh()
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    "Missing or unsupported audio",
+                    "\n".join(errors)
+                    + "\nSelect unavailable rows and use Relink missing.",
+                )
+            elif any(m["confidence"] < 0.25 for m in ms):
+                self.msg.setText(
+                    "Weak pulse. Enter source BPM or tap along, then adjust First beat."
+                )
+
+        self.job(work, complete, True)
+
+    def reanalyze(self):
+        paths = {i.data(0, Qt.UserRole) for i in self.lib.selectedItems()} or {
+            c["path"] for c in self.selected()
+        }
+        if paths and self.ask(
+            "Replace source BPM, offset and key corrections for these files?"
+        ):
+            self.add(list(paths), mode="refresh")
+
+    def relink(self):
+        it = self.lib.currentItem()
+        if not it or it.data(0, Qt.UserRole) in self.media:
+            raise ValueError("Select an unavailable library row.")
+        p = QFileDialog.getOpenFileName(self, "Find original audio")[0]
+        if p:
+            self.add([p], mode="replace", replace=it.data(0, Qt.UserRole))
+
+    def stems(self):
+        c = self.one()
+        if c.get("vocal"):
+            raise ValueError("Already marked vocals only. No separation needed.")
+        r = self.dialog(
+            "Separate full source • local CPU",
+            [
+                ("Output", ["Vocals", "Instrumental", "Both", "Four stems"]),
+                ("Quality", ["Balanced", "Fast", "High"]),
+            ],
+        )
+        if r:
+            t = max(0, c["start"] - c["src"] / c["speed"])
+
+            def ready(paths):
+                self.add(paths, None, t)
+
+            self.job(
+                lambda: jobs.separate(c["path"], *r, self.cancel, self.progress.emit),
+                ready,
+                True,
+            )
+
     def audible(self):
-        lanes=self.d['lanes'];solo=any(l['solo'] for l in lanes);cs=[]
-        for c in self.d['clips']:
-            l=lanes[c['lane']]
-            if l['mute'] or (solo and not l['solo']):continue
-            if c['path'] not in self.media:raise ValueError('Relink missing audio or mute its lane.')
-            cs.append(dict(c,gain=max(-80,c['gain']+l['gain'])))
+        lanes = self.d["lanes"]
+        solo = any(l["solo"] for l in lanes)
+        cs = []
+        for c in self.d["clips"]:
+            l = lanes[c["lane"]]
+            if l["mute"] or (solo and not l["solo"]):
+                continue
+            if c["path"] not in self.media:
+                raise ValueError("Relink missing audio or mute its lane.")
+            cs.append(dict(c, gain=max(-80, c["gain"] + l["gain"])))
         return cs
+
     def export(self):
-        cs=self.audible();total=max([end(c) for c in cs]+[0])
-        if not total:raise ValueError('Add an audible clip first.')
-        r=self.dialog('Export audible lanes • solo to isolate',[('Format',['wav','mp3','flac']),('Hz',['44100','48000']),('MP3 kbps',['320','192','128']),('WAV bits',['24','16']),('From s',(0,total,0,3)),('Until s',(0,total,total,3))])
-        if not r:return
-        ext,hz,k,b,a,z=r
-        dest=QFileDialog.getSaveFileName(self,'Export to a new file','mix.'+ext,'Audio (*.'+ext+')')[0]
-        if not dest:return
-        if not dest.lower().endswith('.'+ext):dest+='.'+ext
-        args=graph(cs,self.d['master'],a,z,int(hz))
-        opts={'mp3':['-c:a','libmp3lame','-b:a',k+'k'],'wav':['-c:a','pcm_s'+b+'le'],'flac':['-c:a','flac']}[ext]
-        self.job(lambda:jobs.export(dest,args,opts,z-a,self.cancel,self.progress.emit),lambda _:self.msg.setText('Exported '+dest),True)
-    def stop(self,reset=True):
+        cs = self.audible()
+        total = max([end(c) for c in cs] + [0])
+        if not total:
+            raise ValueError("Add an audible clip first.")
+        r = self.dialog(
+            "Export audible lanes • solo to isolate",
+            [
+                ("Format", ["wav", "mp3", "flac"]),
+                ("Hz", ["44100", "48000"]),
+                ("MP3 kbps", ["320", "192", "128"]),
+                ("WAV bits", ["24", "16"]),
+                ("From s", (0, total, 0, 3)),
+                ("Until s", (0, total, total, 3)),
+            ],
+        )
+        if not r:
+            return
+        ext, hz, k, b, a, z = r
+        dest = QFileDialog.getSaveFileName(
+            self, "Export to a new file", "mix." + ext, "Audio (*." + ext + ")"
+        )[0]
+        if not dest:
+            return
+        if not dest.lower().endswith("." + ext):
+            dest += "." + ext
+        args = graph(cs, self.d["master"], a, z, int(hz))
+        opts = {
+            "mp3": ["-c:a", "libmp3lame", "-b:a", k + "k"],
+            "wav": ["-c:a", "pcm_s" + b + "le"],
+            "flac": ["-c:a", "flac"],
+        }[ext]
+        self.job(
+            lambda: jobs.export(
+                dest, args, opts, z - a, self.cancel, self.progress.emit
+            ),
+            lambda _: self.msg.setText("Exported " + dest),
+            True,
+        )
+
+    def stop(self, reset=True):
         if self.player:
             for p in self.player:
-                if p.poll() is None:p.terminate()
+                if p.poll() is None:
+                    p.terminate()
             for p in self.player:
-                try:p.wait(.25)
-                except sp.TimeoutExpired:p.kill();p.wait()
-            self.player=None;self.log.close()
-        if reset:self.posn=0
-    def seek(self,t):
-        playing=bool(self.player);self.stop(False);self.posn=t
-        if playing and t<self.total():self.play()
+                try:
+                    p.wait(0.25)
+                except sp.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            self.player = None
+            self.log.close()
+        if reset:
+            self.posn = 0
+        self.tl.update()
+
+    def seek(self, t):
+        playing = bool(self.player)
+        self.stop(False)
+        self.posn = t
+        self.tl.update()
+        if playing and t < self.total():
+            self.play()
+
     def preview(self):
-        it=self.lib.currentItem()
-        if not it or it.data(0,Qt.UserRole) not in self.media:raise ValueError('Choose an available song.')
-        self.stop();self.launch([clip(self.media[it.data(0,Qt.UserRole)],0)])
+        it = self.lib.currentItem()
+        if not it or it.data(0, Qt.UserRole) not in self.media:
+            raise ValueError("Choose an available song.")
+        self.stop()
+        self.loop.setChecked(False)
+        self.launch([clip(self.media[it.data(0, Qt.UserRole)], 0)])
+
     def play(self):
-        if self.player:self.stop(False);return
-        if self.posn>=self.total():self.posn=0
+        if self.player:
+            self.stop(False)
+            return
+        if self.loop.isChecked():
+            self.bounds = (self.one()["start"], end(self.one()))
+            self.posn = self.bounds[0]
+        else:
+            self.bounds = None
+            if self.posn >= self.total():
+                self.posn = 0
         self.launch(self.audible())
-    def launch(self,cs):
-        args=graph(cs,self.d['master'],self.posn)
-        self.log=tempfile.TemporaryFile()
-        source=sp.Popen(args+['-f','s16le','-'],stdout=sp.PIPE,stderr=self.log)
-        sink=sp.Popen(['ffplay','-v','error','-nodisp','-autoexit','-f','s16le','-ar','44100','-ch_layout','stereo','-'],stdin=source.stdout,stderr=self.log)
-        source.stdout.close();self.player=(sink,source);self.started=time.monotonic()-self.posn
+
+    def launch(self, cs):
+        args = graph(
+            cs,
+            self.d["master"],
+            self.posn,
+            self.bounds[1] if self.loop.isChecked() else None,
+        )
+        self.log = tempfile.TemporaryFile()
+        source = sp.Popen(args + ["-f", "s16le", "-"], stdout=sp.PIPE, stderr=self.log)
+        sink = sp.Popen(
+            [
+                "ffplay",
+                "-v",
+                "error",
+                "-nodisp",
+                "-autoexit",
+                "-f",
+                "s16le",
+                "-ar",
+                "44100",
+                "-ch_layout",
+                "stereo",
+                "-",
+            ],
+            stdin=source.stdout,
+            stderr=self.log,
+        )
+        source.stdout.close()
+        self.player = (sink, source)
+        self.started = time.monotonic() - self.posn
+
     def tick(self):
         if self.player:
-            self.posn=time.monotonic()-self.started
-            if self.follow:self.scroll.ensureVisible(self.tl.x(self.posn),self.scroll.verticalScrollBar().value()+60)
+            self.posn = time.monotonic() - self.started
+            if self.follow:
+                self.scroll.ensureVisible(
+                    self.tl.x(self.posn), self.scroll.verticalScrollBar().value() + 60
+                )
             if self.player[0].poll() is not None:
-                self.log.seek(0);error=self.log.read().decode(errors='replace')
+                self.log.seek(0)
+                error = self.log.read().decode(errors="replace")
                 self.stop()
-                if error:self.msg.setText(error[:250])
-        self.clock.setText(clock(self.posn)+' / '+clock(self.total()));self.tl.update()
-    def ask(self,s):return QMessageBox.question(self,'Fusion Studio',s)==QMessageBox.Yes
+                if error:
+                    self.msg.setText(error[:250])
+                elif self.loop.isChecked() and len(self.selected()) == 1:
+                    self.play()
+        self.clock.setText(clock(self.posn) + " / " + clock(self.total()))
+        if self.player:
+            self.tl.update()
+
+    def ask(self, s):
+        return QMessageBox.question(self, "Fusion Studio", s) == QMessageBox.Yes
+
     def ready(self):
-        if self.busy:self.msg.setText('Wait for the current job or cancel it first.');return False
-        return not self.dirty or self.ask('Discard unsaved changes?')
-    def save(self,asnew=False):
-        dest=self.path if not asnew else None
-        if not dest:dest=QFileDialog.getSaveFileName(self,'Save project','untitled.fusion','Fusion (*.fusion)')[0]
-        if not dest:return
-        if not dest.endswith('.fusion'):
-            dest+='.fusion'
-            if Path(dest).exists():raise ValueError('Choose a new project name.')
-        if str(Path(dest).resolve()) in self.d['files']:raise ValueError('Cannot overwrite source.')
-        atomic(dest,self.d);self.path=dest;self.dirty=False;self.recovery.unlink(missing_ok=True);self.setWindowTitle('Fusion Studio  •  '+Path(dest).name)
+        if self.busy:
+            self.msg.setText("Wait for the current job or cancel it first.")
+            return False
+        return not self.dirty or self.ask("Discard unsaved changes?")
+
+    def save(self, asnew=False):
+        dest = self.path if not asnew else None
+        if not dest:
+            dest = QFileDialog.getSaveFileName(
+                self, "Save project", "untitled.fusion", "Fusion (*.fusion)"
+            )[0]
+        if not dest:
+            return
+        if not dest.endswith(".fusion"):
+            dest += ".fusion"
+            if Path(dest).exists():
+                raise ValueError("Choose a new project name.")
+        if str(Path(dest).resolve()) in self.d["files"]:
+            raise ValueError("Cannot overwrite source.")
+        atomic(dest, self.d)
+        self.path = dest
+        self.dirty = False
+        self.recovery.unlink(missing_ok=True)
+        self.setWindowTitle("Fusion Studio  •  " + Path(dest).name)
+
     def new(self):
-        if self.ready():self.load(None)
+        if self.ready():
+            self.load(None)
+
     def open(self):
         if self.ready():
-            p=QFileDialog.getOpenFileName(self,'Open project','','Fusion (*.fusion)')[0]
-            if p:self.load(p)
-    def load(self,path):
-        d=json.loads(Path(path).read_text()) if path else blank()
-        if d['version']!=1 or len(d['lanes'])!=16:raise ValueError('Unsupported project.')
-        number(d['bpm'],30,300)
-        for c in d['clips']:
-            number(c['bpm'],0,600);number(c['offset'],0,86400)
-            if c['path'] not in d['files'] or not 0<=c['lane']<16:raise ValueError('Bad clip')
+            p = QFileDialog.getOpenFileName(
+                self, "Open project", "", "Fusion (*.fusion)"
+            )[0]
+            if p:
+                self.load(p)
+
+    def load(self, path):
+        d = json.loads(Path(path).read_text()) if path else blank()
+        if any(not isinstance(x, str) or not os.path.isabs(x) for x in d["files"]):
+            raise ValueError("Expected absolute paths.")
+        if d["version"] != 1 or len(d["lanes"]) != 16:
+            raise ValueError("Unsupported project.")
+        number(d["bpm"], 30, 300)
+        for c in d["clips"]:
+            if c["sync"] and not c["bpm"]:
+                raise ValueError("Missing synchronized tempo")
+            number(c["bpm"], 0, 600)
+            number(c["offset"], 0, 86400)
+            if c["path"] not in d["files"] or not 0 <= c["lane"] < 16:
+                raise ValueError("Bad clip")
             graph([c])
-        self.stop();self.d=d;self.media={};self.undo=[];self.redo=[];self.sel=set()
-        self.dirty=path==self.recovery;self.path=None if self.dirty else path
-        if not self.dirty:self.recovery.unlink(missing_ok=True)
-        self.setWindowTitle('Fusion Studio  •  '+(Path(path).name if path else 'Untitled'));self.refresh();self.add(d['files'],mode='load')
-    def closeEvent(self,e):
-        if not self.ready():e.ignore();return
-        self.stop();self.recovery.unlink(missing_ok=True);e.accept()
+        self.stop()
+        self.d = d
+        self.media = {}
+        self.undo = []
+        self.redo = []
+        self.sel = set()
+        self.dirty = path == self.recovery
+        self.path = None if self.dirty else path
+        if not self.dirty:
+            self.recovery.unlink(missing_ok=True)
+        self.setWindowTitle(
+            "Fusion Studio  •  " + (Path(path).name if path else "Untitled")
+        )
+        self.refresh()
+        self.add(d["files"], mode="load")
+
+    def closeEvent(self, e):
+        if not self.ready():
+            e.ignore()
+            return
+        self.stop()
+        self.recovery.unlink(missing_ok=True)
+        e.accept()
+
 
 def app():
-    a=QApplication(sys.argv);a.setStyle('Fusion')
+    a = QApplication(sys.argv)
+    a.setStyle("Fusion")
     a.setStyleSheet("""
     QWidget{background:#141a26;color:#e2eaf5;font:10pt 'DejaVu Sans'}
     QPushButton,QComboBox,QLineEdit,QDoubleSpinBox,QHeaderView::section{background:#263346;border:1px solid #35455c;border-radius:5px;padding:5px}
     QPushButton:hover{background:#355068} QPushButton:checked,QPushButton#hot{background:#65deca;color:#111b26}
     QTreeWidget{background:#101722;alternate-background-color:#172131;border:none}
     QTreeWidget::item{padding:4px} QTreeWidget::item:selected{background:#35496b}
+    #inspector QWidget{font-size:9pt}
+    #inspector QPushButton,#inspector QDoubleSpinBox,#inspector QComboBox{padding:3px}
     QScrollArea{border:0} QToolTip{background:#263346;color:white}
     """)
     return a
-if __name__=='__main__':
-    a=app();w=Studio()
-    def error(t,v,tb):
-        traceback.print_exception(t,v,tb);QMessageBox.warning(w,'Fusion Studio',str(v))
-    sys.excepthook=error
+
+
+if __name__ == "__main__":
+    a = app()
+    CACHE.mkdir(parents=True, exist_ok=True)
+    instance = QLockFile(str(CACHE / "session.lock"))
+    if not instance.tryLock(50):
+        QMessageBox.warning(
+            None, "Fusion Studio", "A session is already using the recovery file."
+        )
+        sys.exit(1)
+    w = Studio()
+
+    def error(t, v, tb):
+        traceback.print_exception(t, v, tb)
+        QMessageBox.warning(w, "Fusion Studio", str(v))
+
+    sys.excepthook = error
     w.show()
-    if w.recovery.exists() and w.ask('Recover unsaved session?'):w.load(w.recovery)
+    if w.recovery.exists() and w.ask("Recover unsaved session?"):
+        w.load(w.recovery)
     sys.exit(a.exec_())

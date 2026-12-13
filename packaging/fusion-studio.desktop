@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Fusion Studio
+Comment=Arrange and sync local audio clips
+Type=Application
+Exec=fusion-studio
+Icon=fusion-studio
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;

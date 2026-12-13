@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1767225600}
+root=$(mktemp -d)
+chmod 755 "$root"
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/DEBIAN" "$root/usr/share/fusion-studio" "$root/usr/bin" "$root/usr/share/doc/fusion-studio"
+cat > "$root/DEBIAN/control" <<END
+Package: fusion-studio
+Version: 0.1.0~alpha1
+Architecture: amd64
+Section: sound
+Priority: optional
+Maintainer: Fusion Studio Development <development@fusion.invalid>
+Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, ffmpeg (>= 7), fonts-dejavu-core
+Recommends: qtwayland5
+Description: Offline timeline editor for local mashups (alpha)
+ Arrange overlapping clips, sync, apply filters and export locally.
+END
+install -m644 engine.py jobs.py fusion.py "$root/usr/share/fusion-studio/"
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -sB /usr/share/fusion-studio/fusion.py' >"$root/usr/bin/fusion-studio"
+chmod 755 "$root/usr/bin/fusion-studio"
+install -Dm644 packaging/fusion-studio.desktop "$root/usr/share/applications/fusion-studio.desktop"
+install -Dm644 packaging/fusion-studio.svg "$root/usr/share/icons/hicolor/scalable/apps/fusion-studio.svg"
+install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"
+install -m644 LICENSE "$root/usr/share/doc/fusion-studio/copyright"
+find "$root" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha1_amd64.deb

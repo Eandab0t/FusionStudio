@@ -1,0 +1,18 @@
+# Distribution boundary
+
+Fusion Studio 0.1 alpha is independent GPL-3.0-only software. See LICENSE. Source files are shipped uncompiled in /usr/share/fusion-studio. No upstream editor, commercial assets, songs, external font files or model weights are included. No affiliation with DJ.Studio. The icon is original vector geometry. The package relies on separately installed Debian packages.
+
+|Component|License / scope|Reference|
+|---|---|---|
+|CPython 3 and standard library|PSF License and included component notices|https://docs.python.org/3/license.html|
+|PyQt5|GPL v3 Debian build|https://www.riverbankcomputing.com/software/pyqt/license|
+|Qt 5 Widgets, Gui, Core and optional Wayland platform plugin|LGPLv3 / GPL options per module|https://www.qt.io/licensing/open-source-lgpl-obligations|
+|NumPy including pocketfft|BSD-3-Clause and bundled notices|https://numpy.org/doc/stable/license.html|
+|FFmpeg, FFprobe, FFplay|Debian GPL-enabled distribution, upstream LGPL with optional GPL components|https://ffmpeg.org/legal.html|
+|Rubber Band via FFmpeg|GPL v2 or later or commercial|https://breakfastquay.com/rubberband/license.html|
+|LAME via FFmpeg|LGPL|https://lame.sourceforge.io/|
+|SDL2 via FFplay|zlib|https://www.libsdl.org/license.php|
+|DejaVu Sans system font|Bitstream Vera terms plus public-domain changes|https://dejavu-fonts.github.io/License.html|
+|Optional Demucs CLI|MIT for source, no checkpoint license assumed|https://github.com/facebookresearch/demucs/blob/main/LICENSE|
+
+See /usr/share/doc/<package>/copyright on the target for exact Debian build terms and transitive dependencies. dpkg-deb is a GPL build tool. CI uses actions/checkout and actions/upload-artifact under MIT. FFT-based analysis uses the published Krumhansl–Kessler key profiles (Krumhansl, Cognitive Foundations of Musical Pitch, 1990). No third-party inference runtime is packaged. Verify each model, training provenance and permitted uses separately before adding any download or redistribution feature.
