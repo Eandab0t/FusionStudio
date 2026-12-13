@@ -1,0 +1,67 @@
+import os,tempfile,unittest,wave
+from engine import *
+class Audio(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory()
+        cls.root=Path(cls.tmp.name)
+        for tempo in (100,120):
+            t=np.arange(44100*12)/44100
+            y=.06*np.sin(2*np.pi*440*t)+.6*((t-.15)%(60/tempo)<.005)
+            with wave.open(str(cls.root/f'{tempo}.wav'),'wb') as w:
+                w.setparams((1,2,44100,0,'NONE',''))
+                w.writeframes((y*32767).astype('<i2').tobytes())
+            sp.check_call(FF+['-i',str(cls.root/f'{tempo}.wav'),str(cls.root/f'{tempo}.mp3')])
+        cls.media=[analyze(cls.root/f'{t}.mp3') for t in (100,120)]
+    @classmethod
+    def tearDownClass(cls):cls.tmp.cleanup()
+    def render(self,cs,**kw):
+        return np.frombuffer(sp.check_output(graph(cs,**kw)+['-ac','2','-f','f32le','-']),'<f4')[::2]
+    def test_sync(self):
+        a,b=[clip(m,i) for i,m in enumerate(self.media)]
+        for c,t in zip([a,b],[100,120]):
+            print(t,c['bpm'],c['offset'])
+            self.assertAlmostEqual(c['bpm'],t,delta=.3)
+            self.assertAlmostEqual(c['offset'],.15,delta=.025)
+        sync(a,120,anchor(b))
+        self.assertEqual(b['speed'],1)
+        y=self.render([a])
+        self.assertAlmostEqual(len(y)/44100,10+a['start'],delta=.05)
+        peak=np.argmax(abs(np.fft.rfft(y[44100:44100*5])))/4
+        print('pitch Hz',peak)
+        self.assertAlmostEqual(peak,440,delta=2)
+        for i in range(2,16):
+            j=round((.15+i*.5)*44100)
+            self.assertGreater(abs(y[j-1800:j+1800]).max(),.17)
+    def test_overlap(self):
+        c=clip(self.media[1],0,.3)
+        y=self.render([c])
+        self.assertFalse(y[:13000].any())
+        z=self.render([c]*16)
+        self.assertLessEqual(abs(z).max(),.97)
+        self.assertGreater(np.std(z),np.std(y)*2)
+        self.assertAlmostEqual(len(self.render([c],seek=1,stop=2))/44100,1,places=2)
+    def test_fx(self):
+        c=clip(self.media[1],0)
+        y=self.render([c])
+        for f in FX:
+            c['fx']=[f]
+            z=self.render([c])
+            self.assertEqual(len(y),len(z),f)
+            self.assertGreater(abs(z-y).max(),.001,f)
+    def test_split(self):
+        c=clip(self.media[0],0,1)
+        c['speed']=1.2
+        b=split(c,3)
+        self.assertEqual(b['src'],2.4)
+        self.assertAlmostEqual(end(b),11)
+    def test_invalid(self):
+        p=self.root/'bad.mp3'
+        p.write_bytes(b'broken')
+        with self.assertRaises(Exception):analyze(p)
+    def test_export(self):
+        for ext in ('mp3','wav','flac'):
+            p=self.root/('mix.'+ext)
+            sp.check_call(graph([clip(x,i) for i,x in enumerate(self.media)])+[str(p)])
+            self.assertAlmostEqual(analyze(p)['duration'],12,delta=.04)
+if __name__=='__main__':unittest.main()
