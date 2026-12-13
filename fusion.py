@@ -738,7 +738,11 @@ class Studio(QMainWindow):
                         clock(m["duration"]),
                         str(m["bpm"] or "Tap BPM"),
                         str(m["confidence"]),
-                        m["key"] + "   " + camelot(m["key"]),
+                        (
+                            m["key"] + "   " + camelot(m["key"])
+                            if m["key"] in NOTES
+                            else "Unknown"
+                        ),
                         Path(path).suffix,
                         "Stem" if str(CACHE / "stems") in path else "Ready",
                     ]
@@ -853,7 +857,11 @@ class Studio(QMainWindow):
             row(
                 "Key",
                 key,
-                "→ " + current + " " + camelot(current),
+                (
+                    "→ " + current + " " + camelot(current)
+                    if current in NOTES
+                    else "Unknown"
+                ),
                 button("Match key", self.match),
             )
         )

@@ -85,6 +85,25 @@ assert (
 assert len(loop.loop) == 44100 and 0 <= loop.position() < 0.25
 w.stop()
 assert not w.timer.isActive()
+w.loop.setChecked(False)
+w.d["clips"] = [clip(m, i % 2, i * 8) for i in range(450)]
+w.sel.clear()
+w.refresh()
+w.path = str(Path(home.name) / "hour.fusion")
+w.save()
+w.load(w.path)
+for _ in range(200):
+    if not w.busy:
+        break
+    QTest.qWait(20)
+assert not w.busy and w.total() == 3600
+w.seek(3595)
+w.play()
+QTest.qWait(700)
+assert w.player.running and w.player.position() > 3595
+w.stop()
+tail = sp.check_output(graph(w.audible(), seek=3598, stop=3600) + ["-f", "s16le", "-"])
+assert len(tail) == 2 * 44100 * 4 and any(tail)
 w.dirty = False
 w.close()
 print("Transport, transition, loop and small screens passed")
