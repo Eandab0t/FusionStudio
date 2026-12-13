@@ -2,6 +2,14 @@
 
 A local arrangement editor for Debian 13 amd64. Native Qt widgets, Python 3, NumPy and Debian FFmpeg. No login, external assistant or network needed to edit. GPL-3.0-only. This is an evaluation build. Keep backups. Use trusted local projects and media.
 
+## Mixing workspace
+
+Use **Library** to collapse the browser and drag the panel dividers to resize. Click the ruler, select a forward clip and choose **Use cursor** to correct beat 1. Key estimates include Camelot codes when available. **Eco** lowers drawing frequency and limits the media queue to one worker.
+
+Ctrl-click two clips and choose **Transition**. The earlier clip stays fixed unless you selected a designated backing clip, which always stays fixed. Choose the number of beats and review the actual overlap. **Apply + audition** matches the incoming tempo and phase and plays the overlap with surrounding context. Undo restores the placement and rate. Clear crossfade removes just the fades. The meter shows the queued audio peak.
+
+See [workflow comparison, measurements and developer skill instructions](docs/UPGRADE.md). These changes are on the review branch. The installation block below follows the default branch. To try this branch, add `--branch upgrade/desktop-playback` after `--depth 1` and use `sudo apt install --reinstall -y ./*.deb` if Alpha 2 is already installed.
+
 ## Install or update on Debian 13 (amd64)
 
 You need read access to this private repository and sudo on Debian. Paste this block into a terminal. If prompted, sign in through your browser with the GitHub account that has access. It downloads the repository into a temporary directory, packages the Python app without compiling anything, and lets APT install the app and its dependencies.
@@ -75,8 +83,8 @@ Exact URL or local file fingerprint plus output settings identify duplicates. Di
 2. Select the backing clip. Confirm Source BPM and First beat (seconds into the file). Check the estimated pulse by ear. Tap repeatedly, type BPM, or halve/double an octave error. Click Set backing. It adopts the clip's current rate and phase. A star identifies the protected clip. Sync all skips it. Changing master BPM retimes synced clips, leaving their starts fixed. Re-align if necessary.
 3. Select another clip and press Sync. This sets speed to master BPM divided by its source BPM and aligns a beat. If an earlier beat would place the file before zero, it uses the next beat. Beat or Bar only changes placement. Use Free for fine timing or quarter beat, beat or bar snap for dragging. The initial beat is a pulse estimate, not a verified downbeat. Isolated vocals, live drummers and tempo changes need manual correction.
 4. Optionally mark existing vocals or use Separate with a configured local installation. Mute the original lane by clicking its name. Separation works on the whole file. Align and sync new clips independently. The alpha does not inherit trims or effects.
-5. Drag clip body to move or edges inward to trim. Ctrl-click to move several together. Seek on the ruler, then S to split. Split twice for regional effects. Use Duplicate for rendered repeats. Loop clip auditions that span of the mix with a restart gap.
-6. Use Pitch st (0.01 semitone steps), Keep pitch and Speed. Match key offers a tonic shift for confirmation. Check mode and tuning manually. Quick Effects toggle in click order. Room uses short reflections. Level is dynamic leveling. Reverse buffers a clip in RAM. Echo tails stop at the clip boundary. Restart playback after edits. Click lane headers for name, solo, mute and level.
+5. Drag clip body to move or edges inward to trim. Ctrl-click to move several together. Seek on the ruler, then S to split. Split twice for regional effects. Use Duplicate for rendered repeats. Loop clip repeats the mix over the selected span. Up to 30 seconds can repeat from buffered PCM. Longer loops restart the decoder.
+6. Use Pitch st (0.01 semitone steps), Keep pitch and Speed. Match key offers a tonic shift for confirmation. Check mode and tuning manually. Quick Effects toggle in click order. Room uses short reflections. Level is dynamic leveling. Reverse buffers a clip in RAM. Echo tails stop at the clip boundary. Arrangement edits refresh after the queued audio. Restart auditions, loops or library previews to hear changes. Click lane headers for name, solo, mute and level.
 7. Space plays or pauses. Save a .fusion project. Export to a new WAV, FLAC or MP3. Solo lanes to isolate them. Set the time bounds for a section. Existing output files are refused. Use a Linux filesystem supporting hard links. Output uses stereo with a sample limiter. Allow extra gain margin for lossy encoding.
 8. Ctrl+I/O/S import/open/save. Ctrl+Z/Y undo/redo. Ctrl+C/V copy/paste at playhead. Ctrl+D duplicate. Delete removes clips. Guide is available from the toolbar.
 

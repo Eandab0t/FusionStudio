@@ -19,3 +19,5 @@ See /usr/share/doc/<package>/copyright on the target for exact Debian build term
 
 ## Alpha 2 media tools
 Optional yt-dlp 2026.12.12 PyPI wheel, Unlicense per package metadata. https://pypi.org/project/yt-dlp/2026.12.12/ . Downloaded on request, not bundled. SHA-256 76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974. Conversion uses Debian FFmpeg including system encoders x264 (GPL), libvpx (BSD), Vorbis and Opus (BSD-style), native AAC, FLAC and PCM. See Debian package notices for exact build terms. No gallery-dl or graphical downloader source included.
+
+The review branch accesses the system SDL2 library directly through Python ctypes for queued audio. SDL2 uses the zlib license. No binary is bundled. See https://wiki.libsdl.org/SDL2/SDL_QueueAudio and the installed Debian libsdl2-2.0-0 copyright file.

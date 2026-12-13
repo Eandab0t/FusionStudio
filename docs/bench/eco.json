@@ -1,0 +1,24 @@
+{
+  "1366": [
+    1366,
+    768
+  ],
+  "1280": [
+    1280,
+    720
+  ],
+  "position": 13.294,
+  "starvations": 0,
+  "seek_handler_ms": 1.71,
+  "startup": 0.182,
+  "idle": {
+    "processes": 1,
+    "peak_MB": 113.9,
+    "cpu_pct": 0.0
+  },
+  "play": {
+    "processes": 2,
+    "peak_MB": 153.9,
+    "cpu_pct": 3.82
+  }
+}
