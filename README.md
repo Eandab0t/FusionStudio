@@ -1,5 +1,7 @@
 # Fusion Studio
 
+![Fusion Studio app icon](packaging/fusion-studio-32.png) **Fusion Studio by Eandab0t** · Offline DJ mixing for Linux
+
 Fusion Studio is a native Linux editor for building DJ mixes and mashups. Arrange songs on a multitrack timeline, sync beats, loop samples, and shape transitions. Core editing and export run locally on Debian 13 (amd64).
 
 **Alpha software.** Keep backups of important projects. Fusion Studio is independent of DJ.Studio. Licensed under [GPL-3.0-only](LICENSE).
@@ -40,6 +42,14 @@ Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 6. Use **Space** to play or pause. Save your `.fusion` project, then export to WAV, MP3, or FLAC. Projects reference source files by path.
 
 **Eco** reduces timeline redraw frequency and limits media workers. **Library** collapses the browser when you need more timeline space.
+
+## Customize the workspace
+
+**View → Workspace layout** switches between Studio, Timeline Focus, Library, Automation, Compact, and Touchscreen. Save the panel arrangement to create a layout you can rename or delete. **View → Appearance** adjusts UI font size, accent, and contrast. Preferences are local to your account.
+
+Press **Ctrl+K** for the command palette. **View → Keyboard shortcuts** lets you reassign commands, reset bindings, and import or export JSON. Shortcuts pause while a text editor has focus.
+
+For keyboard access, choose **Edit → Select timeline clip**. Use **Edit → Clip color** to recolor selected clips, or reset them to their lane colors. **Lane controls** sets the lane color with a hex value. Open **Gain keyframes → Edit points** to enter percentages, copy or paste rows, or choose Linear or Hold interpolation.
 
 ## Draft a mix automatically
 

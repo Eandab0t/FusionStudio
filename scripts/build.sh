@@ -23,6 +23,9 @@ printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -sB /usr/share/fusion-studio/fu
 chmod 755 "$root/usr/bin/fusion-studio"
 install -Dm644 packaging/fusion-studio.desktop "$root/usr/share/applications/fusion-studio.desktop"
 install -Dm644 packaging/fusion-studio.svg "$root/usr/share/icons/hicolor/scalable/apps/fusion-studio.svg"
+for size in 16 32; do
+  install -Dm644 "packaging/fusion-studio-${size}.png" "$root/usr/share/icons/hicolor/${size}x${size}/apps/fusion-studio.png"
+done
 install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"
 install -m644 LICENSE "$root/usr/share/doc/fusion-studio/copyright"
 find "$root" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +

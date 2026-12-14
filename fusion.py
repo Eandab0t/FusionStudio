@@ -11,6 +11,43 @@ from manager import Manager
 colors = ["#A38BFF", "#48C3B2", "#F1AD72", "#78BAFA", "#ED8BB8"]
 
 
+LAYOUTS = {
+    "Studio": (True, True, 96, 136, 342),
+    "Timeline Focus": (False, False, 96, 136, 342),
+    "Library": (True, False, 96, 300, 342),
+    "Automation": (False, True, 140, 136, 342),
+    "Compact": (True, True, 64, 100, 334),
+    "Touchscreen": (True, True, 140, 136, 350),
+}
+
+
+def binding_map(defaults, overrides):
+    if not isinstance(overrides, dict) or set(overrides) - set(defaults):
+        raise ValueError("Shortcut file contains unknown commands.")
+    result, used = {}, {}
+    for name, default in defaults.items():
+        value = overrides.get(name, default)
+        if not isinstance(value, str):
+            raise ValueError("Shortcut values must be text.")
+        seq = QKeySequence.fromString(value, QKeySequence.PortableText)
+        key = seq.toString(QKeySequence.PortableText)
+        if value and (
+            not key or seq.count() != 1 or (seq[0] & 0x01FFFFFF) == Qt.Key_unknown
+        ):
+            raise ValueError(f"{name}: enter a single key or chord.")
+        if key in used:
+            raise ValueError(f"{key} is shared by {used[key]} and {name}.")
+        if key:
+            used[key] = name
+        result[name] = key
+    return result
+
+
+def project_color(value, fallback):
+    color = QColor(value) if isinstance(value, str) else QColor()
+    return color if color.isValid() else QColor(fallback)
+
+
 def button(label, fn, tip=None):
     b = QPushButton(label)
     b.setToolTip(tip or label)
@@ -176,14 +213,12 @@ class Timeline(QWidget):
         p.fillRect(r, QColor("#101115"))
         beat = 60 / w.d["bpm"]
         origin = w.origin() % (4 * beat)
-        ticks = range(
-            math.floor(((r.left() - 142) / z - origin) / beat) - 1,
-            math.ceil(((r.right() - 142) / z - origin) / beat) + 1,
-        )
-        for i in ticks:
+        first = math.floor(((r.left() - 142) / z - origin) / beat)
+        last = math.ceil(((r.right() - 142) / z - origin) / beat)
+        stride = 4 * max(1, math.ceil(83 / (4 * z * beat)))
+        grid_step = 1 if z * beat >= 6 else 4 * max(1, math.ceil(6 / (4 * z * beat)))
+        for i in range(first // grid_step * grid_step, last + 1, grid_step):
             x = self.x(i * beat + origin)
-            if i % 4 and beat * z < 6:
-                continue
             p.setPen(QColor("#414351" if i % 4 == 0 else "#242630"))
             p.drawLine(x, 42, x, self.height())
         for i in range(16):
@@ -201,7 +236,9 @@ class Timeline(QWidget):
             box = self.rect(c)
             if not box.intersects(r):
                 continue
-            color = QColor(colors[c["lane"] % 5])
+            lane = w.d["lanes"][c["lane"]]
+            base = project_color(lane.get("color"), colors[c["lane"] % 5])
+            color = project_color(c.get("color"), base.name())
             m = w.media.get(c["path"])
             p.fillRect(box, color.darker(320) if m else QColor("#742934"))
             p.setPen(QPen(QColor("white") if c["id"] in w.sel else color, 2))
@@ -209,15 +246,21 @@ class Timeline(QWidget):
             p.save()
             p.setClipRect(box)
             p.setPen(QColor("#E4E5EC"))
-            p.setPen(color)
+            p.fillRect(
+                box.left() + 1, box.top() + 1, box.width() - 1, 20, color.darker(240)
+            )
+            label = (
+                ("★ " if c["id"] == w.d["back"] else "")
+                + (m["title"] if m else "Missing • " + Path(c["path"]).name)
+                + ("  ↻" if c.get("sample") else "")
+            )
+            metrics = p.fontMetrics()
+            if c["bpm"] and box.width() > metrics.horizontalAdvance(label) + 100:
+                label += f"   •   {c['bpm']*c['speed']:.1f} BPM"
             p.drawText(
                 box.left() + 6,
                 box.top() + 17,
-                ("★ " if c["id"] == w.d["back"] else "")
-                + (m["title"] if m else "Missing • " + Path(c["path"]).name)
-                + "   "
-                + ("  ↻ " if c.get("sample") else "")
-                + ", ".join(c["fx"]),
+                metrics.elidedText(label, Qt.ElideRight, max(0, box.width() - 12)),
             )
             if m:
                 self.peaks(p, m, c, box, r, color)
@@ -245,7 +288,7 @@ class Timeline(QWidget):
                         )
                     )
             p.setPen(QColor("#D8DCF0"))
-            if c["bpm"]:
+            if c["bpm"] and z * 60 / (c["bpm"] * c["speed"]) >= 5:
                 step = 60 / c["bpm"] / c["speed"]
                 t = (
                     anchor(c)
@@ -254,16 +297,35 @@ class Timeline(QWidget):
                     )
                     * step
                 )
-                while t < min(end(c), r.right() / z):
+                while t < min(end(c), (r.right() - 142) / z):
                     p.drawLine(self.x(t), box.bottom(), self.x(t), box.bottom() - 6)
                     t += step
-            if c["id"] in w.sel and c.get("gain_points"):
+            if w.showGain and c["id"] in w.sel and c.get("gain_points"):
                 points = [self.keyPos(c, point) for point in c["gain_points"]]
                 p.setPen(QPen(QColor("#FFCC79"), 2))
-                p.drawPolyline(QPolygon(points))
+                line = points
+                if c.get("gain_mode") == "Hold":
+                    line = [points[0]]
+                    for before, after in zip(points, points[1:]):
+                        line.extend([QPoint(after.x(), before.y()), after])
+                p.drawPolyline(QPolygon(line))
                 p.setBrush(QColor("#FFCC79"))
-                for point in points:
-                    p.drawEllipse(point, 4, 4)
+                for index, point in enumerate(points):
+                    active = (c["id"], index)
+                    radius = 6 if active in (self.hover, w.activeGain) else 4
+                    p.setBrush(
+                        QColor("#FFFFFF" if active == w.activeGain else "#FFCC79")
+                    )
+                    p.drawPolygon(
+                        QPolygon(
+                            [
+                                point + QPoint(-radius, 0),
+                                point + QPoint(0, -radius),
+                                point + QPoint(radius, 0),
+                                point + QPoint(0, radius),
+                            ]
+                        )
+                    )
             if self.hover and self.hover[0] == c["id"]:
                 handle = self.hover[1]
                 if handle in ("left", "right"):
@@ -273,8 +335,7 @@ class Timeline(QWidget):
             p.restore()
         # The scroll area repaints these strips after scrolling in either axis.
         p.fillRect(r.left(), top, r.width(), 42, QColor("#1D2027"))
-        stride = 4 * max(1, math.ceil(83 / (4 * z * beat)))
-        for i in ticks:
+        for i in range(first // stride * stride, last + 1, stride):
             t = i * beat + origin
             x = self.x(t)
             if i % 4:
@@ -294,7 +355,13 @@ class Timeline(QWidget):
                 if y + self.h <= top or y > r.bottom():
                     continue
                 p.fillRect(left, y, 142, self.h - 1, QColor("#1D2027"))
-                p.fillRect(left + 4, y + 7, 3, self.h - 15, QColor(colors[i % 5]))
+                p.fillRect(
+                    left + 4,
+                    y + 7,
+                    3,
+                    self.h - 15,
+                    project_color(lane.get("color"), colors[i % 5]),
+                )
                 p.setPen(QColor("#E4E5EC"))
                 p.drawText(
                     left + 14,
@@ -333,9 +400,9 @@ class Timeline(QWidget):
             box = self.rect(clip)
             if not box.contains(point):
                 continue
-            if clip["id"] in w.sel:
+            if w.showGain and clip["id"] in w.sel:
                 for index, key in enumerate(clip.get("gain_points", [])):
-                    if (point - self.keyPos(clip, key)).manhattanLength() <= 8:
+                    if (point - self.keyPos(clip, key)).manhattanLength() <= 12:
                         return clip, index
             if point.x() - box.left() < min(8, box.width() / 3):
                 return clip, "left"
@@ -355,6 +422,9 @@ class Timeline(QWidget):
                 "right": "Extend loop" if clip.get("sample") else "Trim end",
                 "move": "Move clip",
             }.get(handle, "Move gain keyframe")
+            if isinstance(handle, int):
+                x, gain = clip["gain_points"][handle]
+                text = f"Gain point • {x*duration(clip):.2f} s · {gain:.0%}"
             self.w.clipHint.setText(text)
             self.setCursor(
                 Qt.SizeHorCursor if handle in ("left", "right") else Qt.SizeAllCursor
@@ -373,8 +443,12 @@ class Timeline(QWidget):
         clip, handle = self.hit(event.pos())
         if clip and isinstance(handle, int):
             menu = QMenu(self)
+            change = menu.addAction("Edit gain point…")
             remove = menu.addAction("Delete gain keyframe")
-            if menu.exec_(event.globalPos()) is remove:
+            action = menu.exec_(event.globalPos())
+            if action is change:
+                self.w.editGain(clip, handle)
+            elif action is remove:
                 self.w.edit(
                     lambda: clip.update(
                         gain_points=[
@@ -427,6 +501,7 @@ class Timeline(QWidget):
                 w.sel.symmetric_difference_update({c["id"]})
             elif c["id"] not in w.sel:
                 w.sel = {c["id"]}
+            w.activeGain = (c["id"], handle) if isinstance(handle, int) else None
             w.refresh()
             if c["id"] in w.sel:
                 self.drag = (e.pos(), c["id"], handle, copy.deepcopy(w.d))
@@ -522,9 +597,13 @@ class Studio(QMainWindow):
         def tools(items):
             return row(*[button(s, f) for s, f in items])
 
+        self.prefs = QSettings("Eandab0t", "Fusion Studio")
+        self.showGain = self.prefs.value("showGain", True, type=bool)
+        self.activeGain = None
         self.session = uid()
         self.manager = Manager(self)
         menu = self.menuBar()
+        self.menuActions = {}
         for caption, items in [
             (
                 "&File",
@@ -549,6 +628,12 @@ class Studio(QMainWindow):
                     ("Copy", self.copy),
                     ("Paste", self.paste),
                     ("Delete", self.remove),
+                    ("Select timeline clip…", self.chooseClip),
+                    ("Clip color…", self.clipColor),
+                    ("Reset clip colors", self.resetClipColors),
+                    ("Lane controls…", self.selectedLane),
+                    ("Gain points…", self.gainPoints),
+                    ("Show or hide gain points", self.toggleGain),
                 ],
             ),
             (
@@ -567,11 +652,27 @@ class Studio(QMainWindow):
                     ("Change lane height", self.heightToggle),
                 ],
             ),
-            ("&Help", [("Guide and shortcuts", lambda: guide(self))]),
+            (
+                "&View",
+                [
+                    ("Command palette…", self.palette),
+                    ("Keyboard shortcuts…", self.shortcuts),
+                    ("Workspace layout…", self.layoutChooser),
+                    ("Appearance…", self.appearance),
+                ],
+            ),
+            (
+                "&Help",
+                [
+                    ("Guide and shortcuts", lambda: guide(self)),
+                    ("About Fusion Studio", self.about),
+                ],
+            ),
         ]:
             group = menu.addMenu(caption)
             for text, fn in items:
                 act = group.addAction(text)
+                self.menuActions[text] = act
                 act.triggered.connect(lambda _, f=fn: f())
         bar = self.addToolBar("Studio")
         bar.setMovable(False)
@@ -733,7 +834,7 @@ class Studio(QMainWindow):
                 button("Height", self.heightToggle),
             )
         )
-        body = QSplitter(Qt.Horizontal)
+        body = self.body = QSplitter(Qt.Horizontal)
         stage.addWidget(body, 1)
         body.addWidget(self.scroll)
         self.panel = QScrollArea()
@@ -755,20 +856,39 @@ class Studio(QMainWindow):
         layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn))
         self.progress.connect(self.msg.setText)
         self.done.connect(self.finish)
-        for seq, fn in [
-            ("Space", self.play),
-            ("S", self.cut),
-            ("Delete", self.remove),
-            ("Ctrl+D", self.duplicate),
-            ("Ctrl+Z", self.back),
-            ("Ctrl+Y", lambda: self.back(True)),
-            ("Ctrl+S", self.save),
-            ("Ctrl+O", self.open),
-            ("Ctrl+I", self.pick),
-            ("Ctrl+C", self.copy),
-            ("Ctrl+V", self.paste),
-        ]:
-            QShortcut(QKeySequence(seq), self, activated=fn)
+        self.commands = {
+            "Play / Pause": ("Space", self.play),
+            "Split at cursor": ("S", self.cut),
+            "Delete": ("Delete", self.remove),
+            "Duplicate": ("Ctrl+D", self.duplicate),
+            "Undo": ("Ctrl+Z", self.back),
+            "Redo": ("Ctrl+Shift+Z", lambda: self.back(True)),
+            "Save": ("Ctrl+S", self.save),
+            "Save as…": ("Ctrl+Shift+S", lambda: self.save(True)),
+            "Open…": ("Ctrl+O", self.open),
+            "Import audio…": ("Ctrl+I", self.pick),
+            "Copy": ("Ctrl+C", self.copy),
+            "Paste": ("Ctrl+V", self.paste),
+            "Fit timeline": ("F", self.fitTimeline),
+            "Project start": ("Home", lambda: self.seek(0)),
+            "Project end": ("End", lambda: self.seek(self.total())),
+            "Toggle loop": ("L", self.loop.toggle),
+            "Toggle snapping": (
+                "G",
+                lambda: self.snap.setCurrentIndex(0 if self.snap.currentIndex() else 2),
+            ),
+            "Command palette…": ("Ctrl+K", self.palette),
+        }
+        self.keys = {}
+        for name, (_, handler) in self.commands.items():
+            shortcut = QShortcut(QKeySequence(), self, activated=handler)
+            shortcut.setAutoRepeat(False)
+            self.keys[name] = shortcut
+        try:
+            self.applyBindings(self.preference("keys", {}))
+        except ValueError:
+            self.applyBindings({})
+        QApplication.instance().focusChanged.connect(self.shortcutFocus)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.output = None
@@ -782,6 +902,496 @@ class Studio(QMainWindow):
         self.redraw = 0
         self.updateClock()
         self.refresh()
+        self.applyAppearance()
+        self.applyLayout(self.prefs.value("layout", "Studio"))
+
+    def preference(self, key, default):
+        try:
+            return json.loads(self.prefs.value(key, json.dumps(default)))
+        except (TypeError, ValueError):
+            return default
+
+    def applyBindings(self, overrides):
+        defaults = {name: default for name, (default, _) in self.commands.items()}
+        values = binding_map(defaults, overrides)
+        self.bindings = values
+        for name, key in values.items():
+            self.keys[name].setKey(
+                QKeySequence.fromString(key, QKeySequence.PortableText)
+            )
+            if name in self.menuActions:
+                # A single registered QShortcut owns dispatch. The menu shows its hint.
+                self.menuActions[name].setText(name + ("\t" + key if key else ""))
+
+    def shortcutFocus(self, _, focus):
+        editing = isinstance(
+            focus,
+            (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QKeySequenceEdit),
+        )
+        for shortcut in self.keys.values():
+            shortcut.setEnabled(not editing)
+
+    def commandList(self, title, labels):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        layout = QVBoxLayout(dialog)
+        query = QLineEdit()
+        query.setPlaceholderText("Search commands")
+        query.setAccessibleName("Search commands")
+        items = QListWidget()
+        items.setAccessibleName("Commands")
+        for name in labels:
+            key = self.bindings.get(name, "")
+            item = QListWidgetItem(name + ("   ·   " + key if key else ""))
+            item.setData(Qt.UserRole, name)
+            items.addItem(item)
+
+        def filter_items(value):
+            for i in range(items.count()):
+                item = items.item(i)
+                item.setHidden(value.casefold() not in item.text().casefold())
+
+        query.textChanged.connect(filter_items)
+        layout.addWidget(query)
+        layout.addWidget(items)
+        query.setFocus()
+        dialog.resize(460, 430)
+        return dialog, layout, items
+
+    def palette(self):
+        dialog, layout, items = self.commandList(
+            "Command palette", list(dict.fromkeys([*self.commands, *self.menuActions]))
+        )
+
+        def run():
+            item = items.currentItem()
+            if item and not item.isHidden():
+                name = item.data(Qt.UserRole)
+                dialog.accept()
+                if name in self.commands:
+                    self.commands[name][1]()
+                else:
+                    self.menuActions[name].trigger()
+
+        items.itemActivated.connect(lambda _: run())
+        layout.addWidget(button("Run selected command", run))
+        dialog.exec_()
+
+    def shortcuts(self):
+        dialog, layout, items = self.commandList("Keyboard shortcuts", self.commands)
+
+        def selected():
+            item = items.currentItem()
+            return item.data(Qt.UserRole) if item and not item.isHidden() else None
+
+        def save(values):
+            try:
+                self.applyBindings(values)
+            except ValueError as exc:
+                QMessageBox.warning(dialog, "Shortcut conflict", str(exc))
+                return
+            self.prefs.setValue("keys", json.dumps(self.bindings))
+            for i in range(items.count()):
+                item = items.item(i)
+                name = item.data(Qt.UserRole)
+                item.setText(
+                    name
+                    + ("   ·   " + self.bindings[name] if self.bindings[name] else "")
+                )
+
+        def reassign():
+            name = selected()
+            if not name:
+                return
+            capture = QDialog(dialog)
+            capture.setWindowTitle(name)
+            form = QFormLayout(capture)
+            edit = QKeySequenceEdit(QKeySequence(self.bindings[name]))
+            edit.setAccessibleName("New shortcut")
+            form.addRow("Press a shortcut", edit)
+            form.addRow(button("Clear", edit.clear))
+            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            buttons.accepted.connect(capture.accept)
+            buttons.rejected.connect(capture.reject)
+            form.addRow(buttons)
+            edit.setFocus()
+            if capture.exec_():
+                save(
+                    {
+                        **self.bindings,
+                        name: edit.keySequence().toString(QKeySequence.PortableText),
+                    }
+                )
+
+        def reset():
+            name = selected()
+            if name:
+                save({**self.bindings, name: self.commands[name][0]})
+
+        def transfer(export):
+            picker = (
+                QFileDialog.getSaveFileName if export else QFileDialog.getOpenFileName
+            )
+            path = picker(
+                dialog,
+                "Export shortcuts" if export else "Import shortcuts",
+                "",
+                "JSON (*.json)",
+            )[0]
+            if not path:
+                return
+            try:
+                if export:
+                    atomic(path, self.bindings)
+                else:
+                    if Path(path).stat().st_size > 32768:
+                        raise ValueError("Shortcut files must be under 32 KiB.")
+                    save(json.loads(Path(path).read_text()))
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(dialog, "Shortcut file", str(exc))
+
+        items.itemActivated.connect(lambda _: reassign())
+        layout.addWidget(
+            row(
+                button("Reassign…", reassign),
+                button("Reset selected", reset),
+                button("Reset all", lambda: save({})),
+            )
+        )
+        layout.addWidget(
+            row(
+                button("Import…", lambda: transfer(False)),
+                button("Export…", lambda: transfer(True)),
+            )
+        )
+        dialog.exec_()
+
+    def fitTimeline(self):
+        self.tl.zoom = min(
+            400,
+            max(0.25, (self.scroll.viewport().width() - 150) / max(1, self.total())),
+        )
+        self.tl.resizeGrid()
+        self.scroll.horizontalScrollBar().setValue(0)
+
+    def layouts(self):
+        custom = self.preference("layouts", {})
+        result = dict(LAYOUTS)
+        if isinstance(custom, dict):
+            for name, values in custom.items():
+                if (
+                    name not in result
+                    and isinstance(values, list)
+                    and len(values) == 5
+                    and all(type(v) is bool for v in values[:2])
+                    and all(type(v) is int for v in values[2:])
+                    and 56 <= values[2] <= 180
+                    and all(0 <= v <= 4096 for v in values[3:])
+                ):
+                    result[name] = values
+        return result
+
+    def applyLayout(self, name):
+        layouts = self.layouts()
+        if name not in layouts:
+            name = "Studio"
+        library, inspector, height, top, side = layouts[name]
+        self.libraryToggle.setChecked(library)
+        self.toggleLibrary()
+        self.panel.setVisible(inspector)
+        self.vertical.setSizes([top, max(100, self.height() - top)])
+        self.body.setSizes([max(200, self.width() - side), side])
+        self.tl.h = height
+        self.tl.resizeGrid()
+        self.prefs.setValue("layout", name)
+        self.applyAppearance()
+
+    def layoutChooser(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Workspace layout")
+        form = QFormLayout(dialog)
+        choices = QComboBox()
+        choices.addItems(self.layouts())
+        choices.setCurrentText(self.prefs.value("layout", "Studio"))
+        form.addRow("Layout", choices)
+        library = QCheckBox("Show library")
+        library.setChecked(self.libraryToggle.isChecked())
+        inspector = QCheckBox("Show inspector")
+        inspector.setChecked(not self.panel.isHidden())
+        form.addRow(row(library, inspector))
+        library.toggled.connect(
+            lambda on: (self.libraryToggle.setChecked(on), self.toggleLibrary())
+        )
+        inspector.toggled.connect(self.panel.setVisible)
+
+        def apply():
+            self.applyLayout(choices.currentText())
+            library.setChecked(self.libraryToggle.isChecked())
+            inspector.setChecked(not self.panel.isHidden())
+
+        def manage(operation):
+            current = choices.currentText()
+            custom = {k: v for k, v in self.layouts().items() if k not in LAYOUTS}
+            if operation in ("Rename", "Delete") and current not in custom:
+                return
+            if operation == "Delete":
+                custom.pop(current)
+                name = "Studio"
+            else:
+                name, ok = QInputDialog.getText(dialog, "Custom layout", "Name")
+                name = name.strip()
+                if not ok:
+                    return
+                if not name or name in self.layouts():
+                    QMessageBox.warning(
+                        dialog, "Workspace layout", "Enter a new, unique layout name."
+                    )
+                    return
+                if operation == "Rename":
+                    custom[name] = custom.pop(current)
+                else:
+                    custom[name] = [
+                        self.libraryToggle.isChecked(),
+                        not self.panel.isHidden(),
+                        self.tl.h,
+                        self.vertical.sizes()[0],
+                        self.body.sizes()[-1],
+                    ]
+            self.prefs.setValue("layouts", json.dumps(custom))
+            choices.clear()
+            choices.addItems(self.layouts())
+            choices.setCurrentText(name)
+            apply()
+
+        form.addRow(
+            row(
+                button("Apply", apply),
+                button(
+                    "Reset to Studio",
+                    lambda: (choices.setCurrentText("Studio"), apply()),
+                ),
+            )
+        )
+        form.addRow(
+            row(
+                *[
+                    button(name, lambda n=name: manage(n))
+                    for name in ("Save", "Rename", "Delete")
+                ]
+            )
+        )
+        dialog.exec_()
+
+    def applyAppearance(self):
+        size = self.prefs.value("font", 9, type=int)
+        accent = project_color(self.prefs.value("accent", ""), "#A38BFF").name()
+        stylesheet(
+            QApplication.instance(),
+            max(8, min(14, size)),
+            accent,
+            self.prefs.value("contrast", False, type=bool),
+            self.prefs.value("layout", "Studio") == "Touchscreen",
+        )
+
+    def appearance(self):
+        values = self.dialog(
+            "Appearance",
+            [
+                (
+                    "Interface font (points)",
+                    (8, 14, self.prefs.value("font", 9, type=int), None, 0),
+                ),
+                ("High contrast", self.prefs.value("contrast", False, type=bool)),
+                ("Accent (#RRGGBB)", self.prefs.value("accent", "#A38BFF")),
+            ],
+        )
+        if values:
+            size, contrast, accent = values
+            if (
+                not QColor(accent).isValid()
+                or len(accent) != 7
+                or not accent.startswith("#")
+            ):
+                raise ValueError("Enter a hex color such as #A38BFF.")
+            for key, value in (
+                ("font", int(size)),
+                ("contrast", contrast),
+                ("accent", accent),
+            ):
+                self.prefs.setValue(key, value)
+            self.applyAppearance()
+
+    def about(self):
+        QMessageBox.about(
+            self,
+            "About Fusion Studio",
+            "Fusion Studio by Eandab0t • alpha\n\n"
+            "An offline DJ mix and mashup editor for Linux.\n"
+            "GPL-3.0-only. See third-party notices for dependencies.\n"
+            "Independent of Blackmagic Design and DJ.Studio.",
+        )
+
+    def chooseClip(self):
+        clips = sorted(self.d["clips"], key=lambda clip: (clip["start"], clip["lane"]))
+        if not clips:
+            raise ValueError("Import audio to add a timeline clip.")
+        labels = [
+            f"{i+1}. {clock(c['start'])} · {self.d['lanes'][c['lane']]['name']} · "
+            + str(self.media.get(c["path"], {}).get("title", Path(c["path"]).name))
+            for i, c in enumerate(clips)
+        ]
+        dialog, layout, items = self.commandList("Select timeline clip", labels)
+        dialog.findChild(QLineEdit).setPlaceholderText("Search timeline clips")
+        items.setAccessibleName("Timeline clips")
+
+        def choose():
+            item = items.currentItem()
+            if item and not item.isHidden():
+                c = clips[items.currentRow()]
+                self.sel = {c["id"]}
+                self.refresh()
+                self.scroll.ensureVisible(
+                    self.tl.x(c["start"]), self.tl.rect(c).center().y(), 160, 24
+                )
+                dialog.accept()
+
+        items.itemActivated.connect(lambda _: choose())
+        layout.addWidget(button("Select clip", choose))
+        dialog.exec_()
+
+    def clipColor(self):
+        clips = self.selected()
+        if not clips:
+            raise ValueError("Select clips to recolor.")
+        selected = QColorDialog.getColor(
+            project_color(clips[0].get("color"), colors[0]), self, "Clip color"
+        )
+        if selected.isValid():
+            self.edit(lambda: [c.update(color=selected.name()) for c in clips])
+
+    def resetClipColors(self):
+        self.edit(lambda: [c.pop("color", None) for c in self.selected()])
+
+    def toggleGain(self):
+        self.showGain = not self.showGain
+        self.prefs.setValue("showGain", self.showGain)
+        self.tl.update()
+        self.msg.setText(
+            "Gain points visible" if self.showGain else "Gain points hidden"
+        )
+
+    def editGain(self, clip, index):
+        point = clip["gain_points"][index]
+        values = self.dialog(
+            "Gain point",
+            [
+                ("Position (%)", (0, 100, point[0] * 100, None, 3)),
+                ("Amplitude (%)", (0, 100, point[1] * 100, None, 2)),
+            ],
+        )
+        if values:
+            points = [list(p) for p in clip["gain_points"]]
+            points[index] = [value / 100 for value in values]
+            points.sort()
+            envelope(dict(gain_points=points))
+            self.activeGain = (
+                clip["id"],
+                points.index([value / 100 for value in values]),
+            )
+            self.edit(lambda: clip.update(gain_points=points))
+
+    def gainPoints(self):
+        clip = self.one()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Gain points • position and amplitude in percent")
+        layout = QVBoxLayout(dialog)
+        mode = QComboBox()
+        mode.addItems(["Linear", "Hold"])
+        mode.setCurrentText(clip.get("gain_mode", "Linear"))
+        layout.addWidget(row("Interpolation", mode))
+        table = QTableWidget(0, 2)
+        table.setAccessibleName("Gain points")
+        table.setHorizontalHeaderLabels(["Position (%)", "Amplitude (%)"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        layout.addWidget(table)
+
+        def insert(position, gain):
+            row_index = table.rowCount()
+            table.insertRow(row_index)
+            for col, value in enumerate((position, gain)):
+                table.setItem(row_index, col, QTableWidgetItem(str(value)))
+
+        for x, y in envelope(clip):
+            insert(x * 100, y * 100)
+
+        def selected():
+            return sorted({index.row() for index in table.selectedIndexes()})
+
+        def remove():
+            for row_index in reversed(selected()):
+                table.removeRow(row_index)
+
+        def copy_points():
+            QApplication.clipboard().setText(
+                "\n".join(
+                    "\t".join(table.item(r, c).text() for c in range(2))
+                    for r in selected()
+                )
+            )
+
+        def paste_points():
+            rows = [
+                line.split("\t")
+                for line in QApplication.clipboard().text().splitlines()
+            ]
+            try:
+                points = [
+                    (number(float(x), 0, 100), number(float(y), 0, 100))
+                    for x, y in rows
+                ]
+                if table.rowCount() + len(points) > 32:
+                    raise ValueError("Up to 32 points are supported.")
+            except ValueError:
+                QMessageBox.warning(
+                    dialog,
+                    "Gain points",
+                    "Paste tab-separated position and amplitude percentages, up to 32 points total.",
+                )
+                return
+            for x, y in points:
+                insert(x, y)
+
+        def apply():
+            try:
+                points = sorted(
+                    [float(table.item(r, c).text()) / 100 for c in range(2)]
+                    for r in range(table.rowCount())
+                )
+                envelope(dict(gain_points=points))
+            except ValueError as exc:
+                QMessageBox.warning(dialog, "Gain points", str(exc))
+                return
+            self.edit(
+                lambda: clip.update(gain_points=points, gain_mode=mode.currentText())
+            )
+            dialog.accept()
+
+        layout.addWidget(
+            row(
+                button(
+                    "Add point",
+                    lambda: insert(50, 100) if table.rowCount() < 32 else None,
+                ),
+                button("Delete selected", remove),
+                button("Copy", copy_points),
+                button("Paste", paste_points),
+            )
+        )
+        layout.addWidget(row(button("Apply", apply), button("Cancel", dialog.reject)))
+        dialog.resize(480, 390)
+        dialog.exec_()
 
     def toggleLibrary(self):
         self.libraryPane.setVisible(self.libraryToggle.isChecked())
@@ -795,7 +1405,7 @@ class Studio(QMainWindow):
         self.tl.update()
 
     def zoom(self, f):
-        self.tl.zoom = min(400, max(4, self.tl.zoom * f))
+        self.tl.zoom = min(400, max(0.25, self.tl.zoom * f))
         self.tl.resizeGrid()
         self.scroll.ensureVisible(
             self.tl.x(self.posn), self.scroll.verticalScrollBar().value() + 60, 170, 0
@@ -928,7 +1538,13 @@ class Studio(QMainWindow):
             add(button("Open beginner guide", lambda: guide(self)))
             l.addStretch()
             return
-        add(row(button("Duplicate", self.duplicate), button("Delete", self.remove)))
+        add(
+            row(
+                button("Duplicate", self.duplicate),
+                button("Color…", self.clipColor),
+                button("Delete", self.remove),
+            )
+        )
         if len(cs) > 1:
             add(QLabel(f"{len(cs)} clips selected • drag together"))
             if len(cs) == 2:
@@ -962,6 +1578,7 @@ class Studio(QMainWindow):
         automation.setText("Gain keyframes ▾")
         automation.setPopupMode(QToolButton.InstantPopup)
         preset = QMenu(automation)
+        preset.addAction("Edit points…", self.gainPoints)
         preset.addAction("Add at playhead", self.gainAtCursor)
         preset.addAction("Fade in • 1 second", lambda: self.gainPreset(True))
         preset.addAction("Fade out • 1 second", lambda: self.gainPreset(False))
@@ -1109,7 +1726,7 @@ class Studio(QMainWindow):
         if not 0 <= fraction <= 1:
             raise ValueError("Place the playhead inside the selected clip.")
         points = envelope(c)
-        gain = float(np.interp(fraction, *zip(*points))) if points else 1
+        gain = envelope_level(points, fraction, c.get("gain_mode") == "Hold")
         self.addGain(c, fraction, gain)
 
     def addGain(self, c, fraction, gain):
@@ -1126,7 +1743,9 @@ class Studio(QMainWindow):
         points = {0: 0 if fade_in else 1, 1: 1 if fade_in else 0}
         if fraction < 1:
             points[fraction if fade_in else 1 - fraction] = 1
-        self.edit(lambda: c.update(gain_points=sorted(points.items())))
+        self.edit(
+            lambda: c.update(gain_points=sorted(points.items()), gain_mode="Linear")
+        )
 
     def downbeat(self):
         c = self.one()
@@ -1349,6 +1968,9 @@ class Studio(QMainWindow):
                 for b in boxes
             ]
 
+    def selectedLane(self):
+        self.laneEdit(self.one()["lane"])
+
     def laneEdit(self, i):
         lane = self.d["lanes"][i]
         r = self.dialog(
@@ -1358,10 +1980,22 @@ class Studio(QMainWindow):
                 ("Mute", lane["mute"]),
                 ("Solo", lane["solo"]),
                 ("Gain dB", (-60, 6, lane["gain"])),
+                ("Color (#RRGGBB, blank for default)", lane.get("color", "")),
             ],
         )
         if r:
-            self.edit(lambda: lane.update(zip(["name", "mute", "solo", "gain"], r)))
+            color = r[-1].strip()
+            if color and (
+                len(color) != 7
+                or not color.startswith("#")
+                or not QColor(color).isValid()
+            ):
+                raise ValueError("Enter a color such as #48C3B2 or leave it blank.")
+            self.edit(
+                lambda: lane.update(
+                    zip(["name", "mute", "solo", "gain", "color"], r[:-1] + [color])
+                )
+            )
 
     def job(self, fn, callback, cancellable=False):
         if self.busy:
@@ -1913,9 +2547,23 @@ class Studio(QMainWindow):
 
 
 def app():
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
     a = QApplication(sys.argv)
     a.setStyle("Fusion")
-    a.setStyleSheet("""
+    stylesheet(a)
+    for icon in (
+        Path(__file__).with_name("packaging") / "fusion-studio.svg",
+        Path("/usr/share/icons/hicolor/scalable/apps/fusion-studio.svg"),
+    ):
+        if icon.is_file():
+            a.setWindowIcon(QIcon(str(icon)))
+            break
+    return a
+
+
+def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
+    sheet = """
     QWidget{background:#101115;color:#E4E5EC;font:9pt 'DejaVu Sans'}
     QMenuBar,QToolBar,QMenu,#inspector QWidget,QHeaderView::section{background:#1D2027}
     QMenuBar::item:selected,QMenu::item:selected{background:#49405F}
@@ -1930,8 +2578,16 @@ def app():
     QProgressBar::chunk{background:#266E67}
     QSplitter::handle{background:#343742}
     QScrollArea{border:0} QToolTip{background:#292D36;color:white}
-    """)
-    return a
+    """
+    sheet = sheet.replace("9pt", f"{size}pt").replace("#A38BFF", accent)
+    if high:
+        sheet = sheet.replace("#E4E5EC", "#FFFFFF").replace("#393E4A", "#AAB1BD")
+    sheet += "QWidget:focus { outline: 1px solid " + accent + "; }"
+    if touch:
+        sheet += (
+            "QPushButton,QToolButton,QComboBox,QDoubleSpinBox { min-height: 26px; }"
+        )
+    a.setStyleSheet(sheet)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,123 @@
+import os
+from pathlib import Path
+import tempfile
+
+profile = tempfile.TemporaryDirectory()
+os.environ.update(
+    HOME=profile.name,
+    XDG_CONFIG_HOME=profile.name,
+    QT_QPA_PLATFORM="offscreen",
+    SDL_AUDIODRIVER="dummy",
+)
+from fusion import (
+    QApplication,
+    QColor,
+    Qt,
+    Studio,
+    app,
+    binding_map,
+    project_color,
+)
+from PyQt5.QtTest import QTest
+from engine import FF, analyze, clip, sp
+
+application = app()
+window = Studio()
+window.show()
+window.resize(1280, 720)
+window.activateWindow()
+QTest.qWait(60)
+try:
+    binding_map({"One": "A", "Two": "B"}, {"One": "B"})
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted duplicate shortcut")
+try:
+    binding_map({"One": "A"}, {"One": "not a key"})
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted invalid key")
+assert project_color(None, "#48C3B2").name() == "#48c3b2"
+
+window.find.setFocus()
+QTest.keyClicks(window.find, "s g")
+assert window.find.text() == "s g" and not window.keys["Split at cursor"].isEnabled()
+window.find.clear()
+window.applyBindings({"Fit timeline": "Ctrl+F"})
+import json
+
+window.prefs.setValue("keys", json.dumps(window.bindings))
+window.applyLayout("Timeline Focus")
+assert window.panel.isHidden() and window.libraryPane.isHidden()
+window.applyLayout("Studio")
+assert not window.panel.isHidden() and not window.libraryPane.isHidden()
+window.applyLayout("Touchscreen")
+assert window.tl.h == 140
+window.applyLayout("bogus")
+assert window.tl.h == 96 and window.prefs.value("layout") == "Studio"
+
+p = Path(profile.name) / "test.wav"
+sp.check_call(FF + ["-f", "lavfi", "-i", "sine=440:d=5", str(p)])
+m = analyze(p)
+wclip = clip(m, 0)
+wclip.update(gain_points=[[0, 0], [1, 1]])
+window.media[str(p)] = m
+window.d.update(files=[str(p)], clips=[wclip])
+window.sel = {wclip["id"]}
+window.refresh()
+window.edit(
+    lambda: (
+        wclip.update(color="#b54d66"),
+        window.d["lanes"][0].update(color="#357676"),
+    )
+)
+assert wclip["color"] == "#b54d66"
+window.resetClipColors()
+assert "color" not in wclip
+window.back()
+assert window.one()["color"] == "#b54d66"
+window.path = str(Path(profile.name) / "project.fusion")
+window.save()
+window.applyLayout("Automation")
+window.close()
+
+restored = Studio()
+restored.show()
+assert restored.bindings["Fit timeline"] == "Ctrl+F"
+assert restored.libraryPane.isHidden() and restored.tl.h == 140
+restored.load(str(Path(profile.name) / "project.fusion"))
+for _ in range(100):
+    if not restored.busy:
+        break
+    QTest.qWait(30)
+assert restored.d["clips"][0]["color"] == "#b54d66"
+assert restored.d["lanes"][0]["color"] == "#357676"
+assert restored.d["clips"][0]["gain_points"] == [[0, 0], [1, 1]]
+restored.applyLayout("Studio")
+restored.sel = {restored.d["clips"][0]["id"]}
+restored.refresh()
+restored.resize(1280, 720)
+QTest.qWait(100)
+assert restored.width() == 1280 and restored.height() == 720
+from PyQt5.QtCore import QTimer
+from PyQt5.QtWidgets import QComboBox, QPushButton, QTableWidget
+
+
+def edit_points():
+    dialog = application.activeModalWidget()
+    dialog.findChild(QComboBox).setCurrentText("Hold")
+    dialog.findChild(QTableWidget).item(0, 1).setText("25")
+    next(b for b in dialog.findChildren(QPushButton) if b.text() == "Apply").click()
+
+
+QTimer.singleShot(60, edit_points)
+restored.gainPoints()
+assert restored.one()["gain_mode"] == "Hold"
+assert restored.one()["gain_points"][0][1] == 0.25
+if capture := os.environ.get("FUSION_WORKSPACE_CAPTURE"):
+    restored.grab().save(capture)
+restored.dirty = False
+restored.close()
+print("Workspace layout, project colors, and shortcut persistence passed")

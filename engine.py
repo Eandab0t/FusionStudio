@@ -280,8 +280,18 @@ def envelope(clip):
     return points
 
 
-def partition_envelope(points, position):
-    level = float(np.interp(position, *zip(*points)))
+def envelope_level(points, position, hold=False):
+    if not points:
+        return 1.0
+    if hold:
+        return next(
+            (level for x, level in reversed(points) if x <= position), points[0][1]
+        )
+    return float(np.interp(position, *zip(*points)))
+
+
+def partition_envelope(points, position, hold=False):
+    level = envelope_level(points, position, hold)
     left = [[x / position, y] for x, y in points if x < position]
     right = [[(x - position) / (1 - position), y] for x, y in points if x > position]
     if not left or left[-1][1] != level:
@@ -301,7 +311,9 @@ def split(c, t):
     b.update(id=uid(), start=t, length=c["length"] - n)
     points = envelope(c)
     if points:
-        c["gain_points"], b["gain_points"] = partition_envelope(points, n / c["length"])
+        c["gain_points"], b["gain_points"] = partition_envelope(
+            points, n / c["length"], c.get("gain_mode") == "Hold"
+        )
     if c.get("sample"):
         b["sample_phase"] = (c.get("sample_phase", 0) + n) % c["sample"]
     elif "Reverse" in c["fx"]:
@@ -436,7 +448,10 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
                 list(zip(points, points[1:]))
             ):
                 begin, finish = x * d, next_x * d
-                expression = f"if(lt(t,{begin}),{level},if(lt(t,{finish}),{level}+({next_level-level})*(t-{begin})/{finish-begin},{expression}))"
+                if c.get("gain_mode") == "Hold":
+                    expression = f"if(lt(t,{finish}),{level},{expression})"
+                else:
+                    expression = f"if(lt(t,{begin}),{level},if(lt(t,{finish}),{level}+({next_level-level})*(t-{begin})/{finish-begin},{expression}))"
             chain += ["asetnsamples=n=256:p=0", f"volume='{expression}':eval=frame"]
         chain += [
             FX[k].format(
