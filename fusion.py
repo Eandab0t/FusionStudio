@@ -582,6 +582,7 @@ class Studio(QMainWindow):
         self.redo = []
         self.posn = 0
         self.player = None
+        self.beat_preview = None
         self.busy = False
         self.taps = []
         self.path = None
@@ -615,6 +616,7 @@ class Studio(QMainWindow):
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
                     ("Optional tools…", self.showTools),
+                    ("Beat Lab…", self.showBeatLab),
                     ("Export…", self.export),
                 ],
             ),
@@ -929,7 +931,7 @@ class Studio(QMainWindow):
             (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QKeySequenceEdit),
         )
         for shortcut in self.keys.values():
-            shortcut.setEnabled(not editing)
+            shortcut.setEnabled(focus is not None and focus.window() is self and not editing)
 
     def commandList(self, title, labels):
         dialog = QDialog(self)
@@ -2032,6 +2034,31 @@ class Studio(QMainWindow):
         self.showMedia()
         self.manager.tabs.setCurrentIndex(2)
 
+    def showBeatLab(self):
+        if not self.prefs.value("beatLab", False, type=bool):
+            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Optional tools first.")
+            self.showTools()
+            return
+        if self.busy:
+            self.msg.setText("Finish the active job before opening Beat Lab.")
+            return
+        from beatlab import BeatLab, new_pattern
+        patterns = self.d.get("beat_patterns", {})
+        selected = self.selected()
+        linked = selected[0].get("beat_pattern") if len(selected) == 1 else None
+        pattern = patterns.get(linked)
+        if pattern is None and patterns:
+            ids = list(patterns)
+            labels = ["New pattern"] + [
+                f"{i + 1}. {patterns[key]['name']}" for i, key in enumerate(ids)
+            ]
+            label, ok = QInputDialog.getItem(self, "Beat Lab", "Pattern", labels, 0, False)
+            if not ok:
+                return
+            if label != labels[0]:
+                pattern = patterns[ids[labels.index(label) - 1]]
+        BeatLab(self, pattern or new_pattern(self.d["bpm"]), button, row, spin).exec_()
+
     def restart(self):
         if self.busy or self.manager.active():
             raise ValueError("Finish active jobs before restarting.")
@@ -2369,6 +2396,10 @@ class Studio(QMainWindow):
             self.posn = self.player.position()
             self.player.close()
             self.player = None
+        if self.beat_preview:
+            self.beat_preview.unlink(missing_ok=True)
+            self.beat_preview.parent.rmdir()
+            self.beat_preview = None
         if reset:
             self.posn = 0
         self.updateClock()
@@ -2404,7 +2435,7 @@ class Studio(QMainWindow):
                 self.posn = 0
         self.launch(self.audible(), live=True)
 
-    def launch(self, cs, until=None, live=False):
+    def launch(self, cs, until=None, live=False, loop=False):
         self.live = live and not self.loop.isChecked()
         if not self.output:
             self.output = Output()
@@ -2412,7 +2443,7 @@ class Studio(QMainWindow):
         if self.looping:
             until = self.bounds[1]
         self.player = Playback(
-            self.output, cs, self.d["master"], self.posn, until, self.looping
+            self.output, cs, self.d["master"], self.posn, until, self.looping or loop
         )
         self.timer.start()
 

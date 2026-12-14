@@ -17,3 +17,12 @@ Alpha 2 delivers the media manager, opt-in verified backend, queue and offline c
 - Validate pulse and phrase estimates with annotated, authorized recordings before adding energy ordering or automatic section selection.
 - Measure decoder count and memory on long chains of overlapping clips. Compare preview and export at graph boundaries before changing the SDL backend.
 - Add compatible-track library filtering and locked end tracks if they save time in real mix preparation. Use the existing clip automation representation for future EQ and filter controls.
+
+## Beat Lab
+
+- [x] Optional native Qt workspace with project-backed patterns and shared Brick Build / Free Build steps.
+- [x] Equal and transient-assisted break slicing, source overview, manual boundary correction, and row audition.
+- [x] Original synthesized presets, swing, per-hit velocity/pitch/reverse, undo, loop preview, WAV output, and linked timeline insertion.
+- [ ] Custom bricks and kits, deeper editing (triplets, microtiming, ratchets, and selection tools), and waveform marker handles.
+- [ ] Low-latency drum pads, focus-scoped remapping, performance recording, and touch testing.
+- [ ] Audition against the live mix, update existing linked renders in place, and test long sessions on the Surface Pro 7.

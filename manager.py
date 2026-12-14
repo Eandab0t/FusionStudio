@@ -173,6 +173,10 @@ class Manager(QDialog):
                 ),
             )
         )
+        beats = QCheckBox("Enable Beat Lab")
+        beats.setChecked(self.w.prefs.value("beatLab", False, type=bool))
+        beats.toggled.connect(lambda enabled: self.w.prefs.setValue("beatLab", enabled))
+        tools.addWidget(beats)
         tools.addWidget(btn("Restart Fusion Studio", self.w.restart))
         tabs.currentChanged.connect(lambda i: self.versions() if i == 2 else None)
         self.kind = combo("Audio only", "Video + audio")

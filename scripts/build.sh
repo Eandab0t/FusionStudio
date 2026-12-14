@@ -18,7 +18,7 @@ Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
 END
-install -m644 engine.py jobs.py transport.py acquisition.py manager.py fusion.py "$root/usr/share/fusion-studio/"
+install -m644 engine.py beatlab.py jobs.py transport.py acquisition.py manager.py fusion.py "$root/usr/share/fusion-studio/"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -sB /usr/share/fusion-studio/fusion.py' >"$root/usr/bin/fusion-studio"
 chmod 755 "$root/usr/bin/fusion-studio"
 install -Dm644 packaging/fusion-studio.desktop "$root/usr/share/applications/fusion-studio.desktop"

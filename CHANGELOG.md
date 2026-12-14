@@ -17,3 +17,8 @@ First independent Debian evaluation package. Includes local import and analysis,
 
 # 0.1.0-alpha2
 Adds Download Media, background manager, optional pinned yt-dlp setup, local FFmpeg conversion, video/audio library decoding, selection-based import, history and permission-aware acceptance tests. Source project format remains version 1.
+
+## Beat Lab development branch
+
+- Added optional Beat Lab, a shared brick and step editor, sample chopping, looped preview, project patterns, and linked timeline clips.
+- Scoped main editing shortcuts to the main window.

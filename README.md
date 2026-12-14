@@ -83,3 +83,7 @@ Your music, projects, rendered stems, and optional tool data stay on disk. Remov
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/check.sh`. Build the package with `sh scripts/build.sh`. See the [development guide](skills/fusion-studio-development/SKILL.md) for repository conventions.
+
+### Beat Lab
+
+Build beats in the optional native step sequencer, chop your own samples, and send the results into the arrangement. [Beat Lab guide](docs/BEAT_LAB.md)
