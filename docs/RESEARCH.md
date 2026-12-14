@@ -74,3 +74,18 @@ Build an independent GPL-3.0-only Qt application around the installed Debian sta
 [FFprobe JSON](https://ffmpeg.org/ffprobe.html), [FFmpeg mapping and streamcopy](https://ffmpeg.org/ffmpeg.html) and [audio filters](https://ffmpeg.org/ffmpeg-filters.html) cover offline conversion. One process per job trades startup latency for fault isolation. QRunnable workers send queued signals to the GUI. The main thread applies edits only to the original project session. Automatic analysis updates the library without arranging clips. Demucs still uses its separate single-job path.
 
 Security design: fixed argument arrays, explicit URL terminator, no user-specified commands, HTTPS digest-verified installer, isolated Python, minimal subprocess environment, disabled plugins and config, no remote components, no automatic updates, generated intermediate names, local demuxer and protocol restrictions, short output stems, collision-safe hard-link publication and private temporary directories. No managed browser credentials. Network subprocesses are not containerized. Review upstream advisories before changing the pin. Verify wheel hash and licensing independently, update the version, size, URL and test path, then repeat tests before shipping.
+
+## Accessible editing and provisional branding
+
+[Live's keyboard accessibility guide](https://www.ableton.com/en/live-manual/12/accessibility-and-keyboard-navigation/) describes keyboard navigation and high contrast. [Qt QShortcut](https://doc.qt.io/qt-6/qshortcut.html) documents window-scoped shortcuts and ambiguity. Fusion Studio uses Qt's existing widgets for numeric gain points and searches, and disables window shortcuts when editing text. The timeline view uses one track lane per clip and overlays gain for the selection. Additional automation lanes are deferred until a workflow needs them.
+
+[Blackmagic Design uses Fusion Studio](https://www.blackmagicdesign.com/products/fusion/) for its visual-effects product, so the current name has a documented collision. This pass adds an original waveform icon and provisional byline without renaming the project. The developer identifier in the About dialog is the existing GitHub handle.
+
+| Working concept | Initial finding |
+|---|---|
+| Fusion Studio by Eandab0t | Recognizable during private development. The Blackmagic naming overlap remains. |
+| Cuebraid | Suggests combining cues across tracks. Exact-name web searches did not surface an audio product or GitHub repository. Registry RDAP returned 404 for cuebraid.com at the time of checking. |
+| Mixweft | Suggests an arrangement made from interwoven clips. Exact-name web searches did not surface an audio product or GitHub repository. Registry RDAP returned 404 for mixweft.com. |
+| Setloom | Rejected because [an existing music-production project uses it](https://github.com/appautomaton/setloom) and setloom.com returned a registration record. |
+
+These are initial filters only. A domain lookup does not settle brand availability. Review exact and similar marks for related goods using [USPTO trademark search](https://www.uspto.gov/trademarks/search/federal-trademark-searching) and relevant markets before choosing a public name. No name is cleared or finalized. Provisional identity uses charcoal #101115, lavender #A38BFF, teal #48C3B2, and system DejaVu Sans.

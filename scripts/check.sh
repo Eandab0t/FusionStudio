@@ -17,3 +17,4 @@ fi
 /usr/bin/python3 tests/media_desktop.py
 /usr/bin/python3 tests/transport_ui.py
 /usr/bin/python3 tests/automix_ui.py
+/usr/bin/python3 tests/workspace_ui.py
