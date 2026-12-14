@@ -39,3 +39,23 @@ class Samples(unittest.TestCase):
             self.assertEqual(tail["gain_points"][0], [0, 1])
             c.update(sample=1, speed=0.7, fx=["Reverse"])
             self.assertGreater(len(render(c)), 44100)
+
+    def test_hold_gain_matches_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "tone.wav")
+            sp.check_call(FF + ["-f", "lavfi", "-i", "sine=440:d=4", path])
+            c = clip(dict(path=path, duration=4, bpm=120, key="?", offset=0), 0)
+            c.update(gain_mode="Hold", gain_points=[[0, 0], [0.5, 1]])
+
+            def render(clips):
+                return np.frombuffer(
+                    sp.check_output(graph(clips) + ["-f", "f32le", "-"]), "<f4"
+                )[::2]
+
+            whole = render([c])
+            self.assertEqual(np.max(abs(whole[:87000])), 0)
+            self.assertGreater(np.max(abs(whole[90000:])), 0.05)
+            tail = split(c, 1)
+            self.assertEqual(tail["gain_mode"], "Hold")
+            split_output = render([c, tail])
+            np.testing.assert_allclose(whole[90000:], split_output[90000:], atol=1e-6)

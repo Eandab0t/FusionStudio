@@ -64,3 +64,13 @@ Local baseline ran 22 tests with two optional network skips and three offscreen 
 ### Surface Pro 7 acceptance
 
 On Debian 13 with Eco on, import three authorized tracks with known BPM, review an Automix draft, audition before and after a seek, and undo the draft once. Play on the built-in output and headphones and listen for pops across a transition during library activity. Run Check mix levels, export WAV, and compare timing by ear. Repeat with a longer set on battery and note available RAM, output backend, and any stalls.
+
+## Native workspace candidate
+
+See the 1280×720 [before](docs/bench/workspace-before.png), [after](docs/bench/workspace-after.png), and [Hold envelope](docs/bench/workspace-hold.png) captures. Qt offscreen checks cover the old project format, color save and reload, shortcut conflicts and typing, layout fallbacks and persistence, and numeric Hold editing. A second offscreen run used QT_SCALE_FACTOR=2. The Surface touchscreen, OS shortcut collisions, and a real screen reader still need testing. The font preference changes text size; Qt and the desktop control display scaling. Help remains accessible from the existing menus.
+
+For the visible timeline profile, run `QT_QPA_PLATFORM=offscreen PYTHONPATH=. /usr/bin/python3 scripts/bench_timeline.py`. It measures 30 warm repaint calls on a 1280×720 viewport with 200 synthetic 20-second clips at quarter-pixel-per-second zoom. Median synchronous repaint was 223.5 ms at 052d8cc and 34.6 ms after reducing subpixel beat marks. No playback or export data is downsampled by this change.
+
+The matching short Eco playback probe returned 422 → 361 ms startup, 114.0 → 115.0 MB idle RSS, 153.4 → 154.2 MB playback RSS, and 7.82% → 6.70% of one core. Both samples had no observed queue starvation and no idle CPU ticks. The measurements use SDL dummy output and include the complete app process tree. These single runs do not establish sustained throughput or battery changes.
+
+The optional clip color and gain mode fields preserve existing projects. Linear stays the default. Hold is evaluated in the shared FFmpeg graph and retains its values across a clip split. Nonlinear envelopes, dedicated automation lanes, ripple editing and timeline markers are future work. Avoid adding them until the simpler controls have been tested in actual sessions.

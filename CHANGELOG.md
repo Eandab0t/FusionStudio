@@ -1,5 +1,9 @@
 # Unreleased changes
 
+- Searchable shortcuts and command palette, saved workspace layouts, accessible clip selection, and appearance preferences.
+- Persistent clip and lane colors, numerical gain editing, and Hold interpolation.
+- Reduced zoomed-out grid rendering and added an original SVG icon with 16 and 32 px launcher variants.
+
 - Editable Automix draft with tempo and key review, rendered mix level check, and copyable tracklist.
 - Playback drains queued audio when an edit removes the remaining timeline and handles partial PCM reads.
 - Native Qt workspace with a collapsible library, pinned timeline guides, a peak meter, and Eco mode.
