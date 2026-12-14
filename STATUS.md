@@ -42,3 +42,25 @@ Debian 13 offscreen regression passed 22 tests with two optional remote-download
 The managed installer was exercised in a temporary profile. A CPU inference smoke test with the verified model and SoundFile WAV backend produced four three-second, 44.1 kHz stems from a synthetic tone. Fast took 7.01 seconds on the reference host and the largest child peaked at 1,066,624 KiB RSS. This validates output and confirms why separation remains opt-in. It does not grade musical isolation quality or long-song memory on a 4 GB Surface.
 
 The [1280×720 sample and keyframe capture](docs/bench/sample-mode.png) shows the clip after extending a short repeat. Removal was exercised against both real optional installations. Source audio and all five rendered outputs remained on disk. Restart recovery was checked through the Qt entry point with the quit call intercepted.
+
+## Automix and rendered level review
+
+Verified from merged baseline aa7147b. A draft locks the opening library row, then chooses library order or a deterministic greedy ranking using key compatibility and adjacent tempo. A single target BPM constrains all clip rates to 0.85–1.18×. Short clips, weak pulse scores and large stretches are rejected. Step size and offset use the existing constant beat grid. It does not detect phrases, energy curves, breakdowns or variable tempo. Append starts at the end of the project and leaves existing clips and fades untouched. Existing project tempo stays in place when appending, so the ruler can differ from the appended draft's beat grid. The [review capture](docs/bench/automix-review.png) uses synthetic fixture names.
+
+Mix level review measures integrated loudness and true peak after the limiter and before encoding, with a −1 dBTP advisory. It renders without creating a media file. Encoders may change peak levels. The transport now finishes queued audio when a live edit leaves no audio after the queue, and buffers partial PCM frames until they are complete.
+
+The matched Eco synthetic benchmark on Debian 13 measured the following whole process tree. These are single runs with dummy output, not statistically significant changes or Surface Pro 7 measurements.
+
+| Metric | Baseline | Candidate |
+|---|---:|---:|
+| Warm startup | 270 ms | 222 ms |
+| Idle RSS | 114.1 MB | 114.2 MB |
+| Playback RSS | 154.0 MB | 153.6 MB |
+| Playback CPU, one core | 2.82% | 3.42% |
+| Queue starvation | 0 | 0 |
+
+Local baseline ran 22 tests with two optional network skips and three offscreen workflows. Candidate ran 26 with two optional network skips and four workflows. Audio measurements use generated fixtures. Real-recording phrase accuracy, long continuous overlapping mixes and hardware dropouts remain open.
+
+### Surface Pro 7 acceptance
+
+On Debian 13 with Eco on, import three authorized tracks with known BPM, review an Automix draft, audition before and after a seek, and undo the draft once. Play on the built-in output and headphones and listen for pops across a transition during library activity. Run Check mix levels, export WAV, and compare timing by ear. Repeat with a longer set on battery and note available RAM, output backend, and any stalls.

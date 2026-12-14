@@ -1,5 +1,7 @@
-# Unreleased changes on main
+# Unreleased changes
 
+- Editable Automix draft with tempo and key review, rendered mix level check, and copyable tracklist.
+- Playback drains queued audio when an edit removes the remaining timeline and handles partial PCM reads.
 - Native Qt workspace with a collapsible library, pinned timeline guides, a peak meter, and Eco mode.
 - Bounded SDL2 playback, faster seeking, and buffered short loops.
 - Beat-matched transitions, equal-power crossfades, and Camelot key display.

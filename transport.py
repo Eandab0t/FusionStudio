@@ -102,6 +102,7 @@ class Playback:
         self.open_next()
 
     def open_next(self):
+        self.partial = b""
         part = next(self.parts, None)
         if not part:
             self.repeating = bool(self.loop)
@@ -119,6 +120,9 @@ class Playback:
         # Keep queued samples playing. Start the new graph at the first unsent frame.
         cursor = self.start + self.sent / BPS
         self.release()
+        if not any(end(c) > cursor for c in clips):
+            self.eof = True
+            return
         self.parts = windows(clips, cursor, None)
         self.master = master
         self.eof = False
@@ -160,7 +164,7 @@ class Playback:
                 self.offset = (self.offset + len(data)) % len(self.loop)
             else:
                 p = self.source
-                data = p.stdout.read(room)
+                data = p.stdout.read(room - len(self.partial))
                 if data is None:
                     break
                 if not data:
@@ -172,10 +176,17 @@ class Playback:
                             self.log.read(500).decode(errors="replace")
                             or "Audio decoding failed"
                         )
+                    if self.partial:
+                        raise ValueError("Incomplete final stereo sample")
                     p.stdout.close()
                     self.log.close()
                     self.source = None
                     self.open_next()
+                    continue
+                data = self.partial + data
+                complete = len(data) // 4 * 4
+                self.partial, data = data[complete:], data[:complete]
+                if not data:
                     continue
                 if self.loop is not None:
                     self.loop.extend(data)
