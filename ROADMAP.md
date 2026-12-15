@@ -26,3 +26,7 @@ Alpha 2 delivers the media manager, opt-in verified backend, queue and offline c
 - [ ] Custom bricks and kits, deeper editing (triplets, microtiming, ratchets, and selection tools), and waveform marker handles.
 - [ ] Low-latency drum pads, focus-scoped remapping, performance recording, and touch testing.
 - [ ] Audition against the live mix, update existing linked renders in place, and test long sessions on the Surface Pro 7.
+
+### Composition follow-up
+
+The block library, pitched lanes, piano roll, scale lock, chord tools, and sixteen-bar composition workflow are available in Beat Lab. Next priorities are variable grid resolution, duration handles, pad recording, pattern arrangement, and repeatable tests on the target Surface.

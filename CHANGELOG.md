@@ -24,3 +24,5 @@ Adds Download Media, background manager, optional pinned yt-dlp setup, local FFm
 - Scoped main editing shortcuts to the main window.
 
 - Added manual and opt-in automatic checks for newer commits on the private main branch.
+
+- Redesigned Beat Lab around composition blocks, original instruments, a piano roll, and diatonic chord tools.

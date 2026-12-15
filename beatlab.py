@@ -1,4 +1,4 @@
-"""Offline drum patterns. Each step has an integer musical position."""
+"""Offline compositions on a shared integer sixteenth-note grid."""
 import copy
 import os
 import subprocess
@@ -8,10 +8,10 @@ from pathlib import Path
 
 import numpy as np
 from PyQt5.QtCore import QMimeData, Qt
-from PyQt5.QtGui import QColor, QDrag, QPainter, QPixmap
+from PyQt5.QtGui import QColor, QDrag, QKeySequence, QPainter, QPixmap
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QHeaderView, QInputDialog,
-    QLabel, QListWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QMessageBox,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QHeaderView, QInputDialog,
+    QLabel, QListWidget, QListWidgetItem, QLineEdit, QTableWidget, QTableWidgetItem, QVBoxLayout, QMessageBox,
 )
 
 from engine import FF, SAFE, analyze, clip, uid
@@ -22,6 +22,46 @@ PRESETS = {
     "House": ((0, 4, 8, 12), (4, 12), (2, 6, 10, 14)),
     "Half-time": ((0, 7), (8,), (2, 4, 6, 10, 12, 14)),
 }
+
+
+NOTES = "C C♯ D E♭ E F F♯ G A♭ A B♭ B".split()
+SCALES = {
+    "Major": (0, 2, 4, 5, 7, 9, 11), "Natural minor": (0, 2, 3, 5, 7, 8, 10),
+    "Harmonic minor": (0, 2, 3, 5, 7, 8, 11), "Melodic minor": (0, 2, 3, 5, 7, 9, 11),
+    "Major pentatonic": (0, 2, 4, 7, 9), "Minor pentatonic": (0, 3, 5, 7, 10),
+    "Blues": (0, 3, 5, 6, 7, 10), "Dorian": (0, 2, 3, 5, 7, 9, 10),
+    "Phrygian": (0, 1, 3, 5, 7, 8, 10), "Mixolydian": (0, 2, 4, 5, 7, 9, 10),
+    "Chromatic": tuple(range(12)),
+}
+METERS = {"4/4": (4, 4), "3/4": (3, 4), "6/8": (6, 2)}
+KIT = {"Kick": "Drums", "Snare": "Drums", "Hat": "Drums", "Clap": "Drums",
+       "Piano": "Keys", "Bass": "Bass", "Pluck": "Synth", "Bell": "Keys"}
+PITCHED = {"Piano", "Bass", "Pluck", "Bell"}
+
+
+def meter(pattern):
+    return METERS[pattern.get("meter", "4/4")]
+
+
+def steps_per_bar(pattern):
+    beats, subdivision = meter(pattern)
+    return beats * subdivision
+
+
+def note_name(note):
+    return f"{NOTES[note % 12]}{note // 12 - 1}"
+
+
+def pitched_tone(voice, note, frames):
+    t = np.arange(frames) / RATE
+    phase = 2 * np.pi * (440 * 2 ** ((note - 69) / 12)) * t
+    if voice == "Bass":
+        return .25 * (np.sin(phase) + .22 * np.sin(2 * phase))
+    if voice == "Bell":
+        return .18 * (np.sin(phase) + .38 * np.sin(2.41 * phase) * np.exp(-7 * t))
+    if voice == "Pluck":
+        return .26 * (np.sin(phase) + .45 * np.sin(3 * phase) * np.exp(-14 * t)) * np.exp(-4 * t)
+    return .22 * (np.sin(phase) + .28 * np.sin(2 * phase) * np.exp(-5 * t)) * np.exp(-1.8 * t)
 
 
 def new_pattern(bpm):
@@ -72,41 +112,59 @@ def sample(lane):
     voices = {
         "Kick": lambda: 0.7 * np.sin(2*np.pi * (45*t + 2*(1-np.exp(-38*t)))) * np.exp(-18*t),
         "Snare": lambda: (0.43*noise + 0.18*np.sin(2*np.pi*175*t)) * np.exp(-25*t),
+        "Clap": lambda: .35 * noise * (np.exp(-40*t) + .5 * np.exp(-90*abs(t-.022))),
         "Hat": lambda: 0.22*np.diff(noise, prepend=0) * np.exp(-60*t),
     }
     pcm = voices[lane["voice"]]()
     return np.repeat(pcm[:, None], 2, axis=1)
 
 
-def render(pattern, destination, cancel=None):
+def render(pattern, destination, cancel=None, metronome=False):
     bpm, bars, swing = pattern["bpm"], pattern["bars"], pattern["swing"]
     lanes = pattern["lanes"]
-    if (pattern["version"] != 1 or not 30 <= bpm <= 300 or not 1 <= bars <= 8
+    if (pattern["version"] != 1 or not 30 <= bpm <= 300 or not 1 <= bars <= 16
             or not 0 <= swing <= 0.5 or not 1 <= len(lanes) <= 16):
         raise ValueError("Unsupported beat pattern.")
     step_frames = RATE * 15 / bpm
-    frame_count = round(step_frames * bars * 16)
+    total_steps = bars * steps_per_bar(pattern)
+    frame_count = round(step_frames * total_steps)
     mix = np.zeros((frame_count, 2), dtype=np.float32)
     decoded = {}
     for key, hit in pattern["hits"].items():
         if cancel is not None and cancel.is_set():
             raise ValueError("Rendering cancelled.")
         lane, step = map(int, key.split(":"))
-        if not 0 <= lane < len(lanes) or not 0 <= step < bars * 16:
+        if not 0 <= lane < len(lanes) or not 0 <= step < total_steps:
             raise ValueError("Hit outside pattern.")
-        if lane not in decoded:
-            decoded[lane] = sample(lanes[lane])
-        pcm = decoded[lane]
+        instrument = lanes[lane]
+        if hit.get("mute"):
+            continue
         pitch, velocity = float(hit.get("pitch", 0)), float(hit.get("velocity", 1))
-        if not -12 <= pitch <= 12 or not 0 <= velocity <= 1:
+        pan = float(hit.get("pan", 0))
+        if not -12 <= pitch <= 12 or not 0 <= velocity <= 1 or not -1 <= pan <= 1:
             raise ValueError("Invalid hit settings.")
-        if pitch:
-            position = np.arange(0, len(pcm), 2**(pitch / 12))
-            pcm = np.column_stack([np.interp(position, np.arange(len(pcm)), ch) for ch in pcm.T])
+        voice = instrument.get("voice")
+        if voice in PITCHED:
+            notes = hit.get("notes", [36 if voice == "Bass" else 60])
+            length = int(hit.get("steps", 4))
+            if not 1 <= length <= 64 or not 1 <= len(notes) <= 8 or any(
+                not isinstance(n, int) or not 0 <= n <= 127 for n in notes
+            ):
+                raise ValueError("Invalid instrument note.")
+            frames = min(frame_count, round(step_frames * length))
+            mono = sum(pitched_tone(voice, n + pitch, frames) for n in notes) / len(notes)**.5
+            pcm = np.repeat(mono[:, None], 2, axis=1)
+        else:
+            if lane not in decoded:
+                decoded[lane] = sample(instrument)
+            pcm = decoded[lane]
+            if pitch:
+                position = np.arange(0, len(pcm), 2**(pitch / 12))
+                pcm = np.column_stack([np.interp(position, np.arange(len(pcm)), ch) for ch in pcm.T])
         if hit.get("reverse"):
             pcm = pcm[::-1]
         start = round(step_frames * (step + (swing if step % 2 else 0)))
-        pcm = pcm[:frame_count] * velocity
+        pcm = pcm[:frame_count] * velocity * [min(1, 1-pan), min(1, 1+pan)]
         # Wrap sample tails into the next loop and avoid a hard edge on truncated slices.
         fade = min(len(pcm) // 2, 64)
         if fade:
@@ -116,6 +174,15 @@ def render(pattern, destination, cancel=None):
         end = min(frame_count, start + len(pcm))
         mix[start:end] += pcm[:end-start]
         mix[:len(pcm)-(end-start)] += pcm[end-start:]
+    if metronome:
+        _, division = meter(pattern)
+        tick_time = np.arange(round(RATE * .025)) / RATE
+        for step in range(0, total_steps, division):
+            start = round(step * step_frames)
+            hz = 1250 if step % steps_per_bar(pattern) == 0 else 850
+            tick = .13 * np.sin(2*np.pi*hz*tick_time) * np.exp(-170*tick_time)
+            end = min(frame_count, start+len(tick))
+            mix[start:end] += tick[:end-start, None]
     peak = float(np.max(np.abs(mix)))
     if peak > .96:
         mix *= .96 / peak
@@ -137,12 +204,21 @@ def render(pattern, destination, cancel=None):
 BRICKS = {"Single": (0,), "Double": (0, 2), "Roll": (0, 1, 2, 3),
           "Offbeats": (1, 3), "Silence": ()}
 BRICK_MIME = "application/x-fusion-rhythm-brick"
+SOUND_MIME = "application/x-fusion-sound"
 
 
-class BrickList(QListWidget):
+class DragList(QListWidget):
+    def __init__(self, kind):
+        super().__init__()
+        self.kind = kind
+        self.setDragEnabled(True)
+
     def startDrag(self, _):
+        item = self.currentItem()
+        if item is None:
+            return
         mime = QMimeData()
-        mime.setData(BRICK_MIME, self.currentItem().text().encode())
+        mime.setData(self.kind, (item.data(Qt.UserRole) or item.text()).encode())
         drag = QDrag(self)
         drag.setMimeData(mime)
         drag.exec_(Qt.CopyAction)
@@ -150,23 +226,49 @@ class BrickList(QListWidget):
 
 class Steps(QTableWidget):
     def keyPressEvent(self, event):
+        lab = self.window()
+        if event.matches(QKeySequence.Undo):
+            lab.restore(lab.history, lab.future)
+            return
+        if event.matches(QKeySequence.Redo):
+            lab.restore(lab.future, lab.history)
+            return
+        if event.matches(QKeySequence.Copy):
+            lab.copy_blocks()
+            return
+        if event.matches(QKeySequence.Paste):
+            lab.paste_blocks()
+            return
+        if event.key() == Qt.Key_Delete:
+            lab.delete_blocks()
+            return
+        if event.key() == Qt.Key_D and event.modifiers() == Qt.ControlModifier:
+            lab.copy_blocks()
+            lab.paste_blocks(offset=True)
+            return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.currentIndex().isValid():
             self.window().toggle_hit(self.currentRow(), self.currentColumn())
             return
         super().keyPressEvent(event)
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasFormat(BRICK_MIME):
+        if any(event.mimeData().hasFormat(kind) for kind in (BRICK_MIME, SOUND_MIME)):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
-        if self.indexAt(event.pos()).isValid() and event.mimeData().hasFormat(BRICK_MIME):
-            event.acceptProposedAction()
+        if self.indexAt(event.pos()).isValid():
+            self.dragEnterEvent(event)
 
     def dropEvent(self, event):
         index = self.indexAt(event.pos())
+        lab = self.window()
+        sound = bytes(event.mimeData().data(SOUND_MIME)).decode(errors="replace")
+        if index.isValid() and sound in KIT and lab.mode.currentIndex() != 2:
+            lab.place_sound(sound, index.column())
+            event.acceptProposedAction()
+            return
         brick = bytes(event.mimeData().data(BRICK_MIME)).decode(errors="replace")
-        if index.isValid() and brick in BRICKS:
+        if index.isValid() and brick in BRICKS and self.window().mode.currentIndex() == 1:
             self.window().place_brick(index.row(), index.column(), brick)
             event.acceptProposedAction()
 
@@ -176,6 +278,8 @@ class BeatLab(QDialog):
         super().__init__(studio)
         self.setWindowModality(Qt.WindowModal)
         self.pending = False
+        self.paused = False
+        self.copied = []
         self.studio = studio
         self.insert_at = studio.posn
         self.pattern = copy.deepcopy(pattern)
@@ -186,8 +290,8 @@ class BeatLab(QDialog):
         self.resize(980, 570)
         layout = QVBoxLayout(self)
         self.mode = QComboBox()
-        self.mode.addItems(["Free Build", "Brick Build"])
-        self.brick = BrickList()
+        self.mode.addItems(["Blocks", "Rhythm bricks", "Piano roll", "Samples / Free Build"])
+        self.brick = DragList(BRICK_MIME)
         self.brick.addItems(BRICKS)
         self.brick.setCurrentRow(0)
         self.brick.setDragEnabled(True)
@@ -197,27 +301,79 @@ class BeatLab(QDialog):
         self.preset = QComboBox()
         self.preset.addItems(PRESETS)
         self.bpm = spin(30, 300, pattern["bpm"], lambda v: self.setting("bpm", int(v)), 0)
-        self.bars = spin(1, 8, pattern["bars"], self.resize_pattern, 0)
+        self.bars = spin(1, 16, pattern["bars"], self.resize_pattern, 0)
         self.swing = spin(0, 50, pattern["swing"] * 100, lambda v: self.setting("swing", v / 100), 0)
-        layout.addWidget(row(QLabel("Mode"), self.mode, QLabel("BPM"), self.bpm,
+        self.key = QComboBox()
+        self.key.addItems(NOTES)
+        self.scale = QComboBox()
+        self.scale.addItems(SCALES)
+        self.signature = QComboBox()
+        self.signature.addItems(METERS)
+        self.lock_scale = QCheckBox("Scale lock")
+        self.lane_picker = QComboBox()
+        self.octave = spin(1, 7, 3, lambda _: self.redraw(), 0)
+        self.lane_picker.currentIndexChanged.connect(self.choose_instrument)
+        self.key.currentIndexChanged.connect(lambda value: self.musical_setting("key", value))
+        self.scale.currentTextChanged.connect(lambda value: self.musical_setting("scale", value))
+        self.signature.currentTextChanged.connect(self.change_meter)
+        self.lock_scale.toggled.connect(lambda value: self.musical_setting("scale_lock", value))
+        self.mode.currentIndexChanged.connect(self.change_view)
+        self.taps = []
+        self.repeat = QCheckBox("Loop")
+        self.metronome = QCheckBox("Click")
+        self.metronome.setToolTip("Metronome during preview")
+        layout.addWidget(row(button("Play / pause", self.play_pause), button("Stop", self.stop_preview),
+                             self.repeat, self.metronome, QLabel("BPM"), self.bpm, button("Tap", self.tap),
+                             button("Project BPM", lambda: self.bpm.setValue(round(studio.d["bpm"]))),
                              QLabel("Bars"), self.bars, QLabel("Swing %"), self.swing))
-        layout.addWidget(row(self.preset, button("Load preset", self.preset_hits),
-                             button("Use project BPM", lambda: self.bpm.setValue(round(studio.d["bpm"]))),
-                             button("Add / replace sample…", self.add_sample),
-                             button("Chop break…", self.chop_sample)))
+        layout.addWidget(row(QLabel("View"), self.mode, QLabel("Key"), self.key, self.scale,
+                             self.lock_scale, QLabel("Meter"), self.signature))
+        self.piano_tools = row(QLabel("Instrument"), self.lane_picker, QLabel("Lowest octave"),
+                               self.octave, button("Add chord…", self.chord), button("Add progression…", self.progression))
+        layout.addWidget(self.piano_tools)
+        self.sample_tools = row(self.preset, button("Load drums", self.preset_hits),
+                                button("Import sample…", self.add_sample),
+                                button("Chop break…", self.chop_sample))
+        layout.addWidget(self.sample_tools)
+        self.library = DragList(SOUND_MIME)
+        self.library.setAccessibleName("Sound library")
+        for voice, category in KIT.items():
+            item = QListWidgetItem(f"{category} · {voice}")
+            item.setData(Qt.UserRole, voice)
+            self.library.addItem(item)
+        self.library.setCurrentRow(0)
+        self.library.itemDoubleClicked.connect(lambda _: self.add_voice())
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search sounds")
+        self.search.textChanged.connect(self.filter_library)
         self.table = Steps()
         self.table.setAcceptDrops(True)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionMode(QTableWidget.ExtendedSelection)
+        self.table.setToolTip("Enter / Space: place. Delete: remove. Ctrl+C/V: copy/paste. Ctrl+D: duplicate.")
+        self.table.setAccessibleName("Composition blocks and piano notes")
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
-        self.table.horizontalHeader().setDefaultSectionSize(34)
-        self.table.cellClicked.connect(self.toggle_hit)
-        layout.addWidget(row(self.brick, self.table), 1)
+        self.table.horizontalHeader().setMinimumSectionSize(20)
+        self.table.horizontalHeader().setDefaultSectionSize(studio.prefs.value("beatGridWidth", 34, type=int))
+        self.table.cellClicked.connect(self.click_cell)
+        from PyQt5.QtWidgets import QWidget
+        self.library_panel = QWidget()
+        self.library_panel.setMaximumWidth(170)
+        library_layout = QVBoxLayout(self.library_panel)
+        library_layout.setContentsMargins(0, 0, 0, 0)
+        library_layout.addWidget(self.search)
+        library_layout.addWidget(self.library)
+        library_layout.addWidget(button("Add lane", self.add_voice))
+        library_layout.addWidget(button("Audition sound", self.audition_voice))
+        center = row(self.library_panel, self.brick, self.table)
+        center.layout().setStretchFactor(self.table, 1)
+        layout.addWidget(center, 1)
         self.waveform = QLabel()
         self.waveform.setAccessibleName("Selected slice within the source waveform")
         self.waveform.hide()
         layout.addWidget(self.waveform)
         self.table.currentCellChanged.connect(lambda *_: self.draw_waveform())
-        self.note = QLabel("Click a step or press Enter to place a hit. Each column is a sixteenth note.")
+        self.note = QLabel("Click or press Enter to place a block. Open Piano roll to edit pitched notes and chords.")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
         layout.addWidget(row(button("Audition row", self.audition),
@@ -225,10 +381,9 @@ class BeatLab(QDialog):
                              button("Hit settings…", self.hit_settings),
                              button("Undo", lambda: self.restore(self.history, self.future)),
                              button("Redo", lambda: self.restore(self.future, self.history))))
-        self.repeat = QCheckBox("Loop preview")
-        layout.addWidget(row(button("Save pattern…", self.save), self.repeat,
-                             button("Stop preview", self.stop_preview),
-                             button("Preview", lambda: self.output("preview")),
+        layout.addWidget(row(button("Save pattern…", self.save),
+                             button("Zoom −", lambda: self.zoom(-6)), button("Zoom +", lambda: self.zoom(6)),
+                             button("Library", lambda: self.library_panel.setVisible(not self.library_panel.isVisible())),
                              button("Export WAV…", lambda: self.output("export")),
                              button("Send to timeline", lambda: self.output("timeline")),
                              button("Close", self.reject)))
@@ -241,24 +396,278 @@ class BeatLab(QDialog):
             field.blockSignals(True)
             field.setValue(value)
             field.blockSignals(False)
-        self.table.setRowCount(len(self.pattern["lanes"]))
-        self.table.setColumnCount(self.pattern["bars"] * 16)
-        self.table.setVerticalHeaderLabels([lane["name"] for lane in self.pattern["lanes"]])
-        self.table.setHorizontalHeaderLabels(
-            [f"{i//4+1}" if i % 4 == 0 else "·" for i in range(self.table.columnCount())]
-        )
+        for field, value in ((self.key, self.pattern.get("key", 0)),
+                             (self.scale, self.pattern.get("scale", "Major")),
+                             (self.signature, self.pattern.get("meter", "4/4")),
+                             (self.lock_scale, self.pattern.get("scale_lock", False))):
+            blocked = field.blockSignals(True)
+            if isinstance(value, bool):
+                field.setChecked(value)
+            elif isinstance(value, str):
+                field.setCurrentText(value)
+            else:
+                field.setCurrentIndex(value)
+            field.blockSignals(blocked)
+        piano = self.mode.currentIndex() == 2
+        self.piano_tools.setVisible(piano)
+        self.sample_tools.setVisible(not piano)
+        selection = self.lane_picker.currentData()
+        self.lane_picker.blockSignals(True)
+        self.lane_picker.clear()
+        for lane, instrument in enumerate(self.pattern["lanes"]):
+            if instrument.get("voice") in PITCHED:
+                self.lane_picker.addItem(instrument["name"], lane)
+        if (index := self.lane_picker.findData(selection)) >= 0:
+            self.lane_picker.setCurrentIndex(index)
+        self.lane_picker.blockSignals(False)
+        self.table.setRowCount(24 if piano else len(self.pattern["lanes"]))
+        bar = steps_per_bar(self.pattern)
+        _, division = meter(self.pattern)
+        self.table.setColumnCount(self.pattern["bars"] * bar)
+        self.table.setVerticalHeaderLabels(
+            [note_name(self.row_note(i)) for i in range(24)] if piano
+            else [lane["name"] for lane in self.pattern["lanes"]])
+        self.table.setHorizontalHeaderLabels([
+            f"{i//bar+1}.{i%bar//division+1}" if i % division == 0 else "·"
+            for i in range(self.table.columnCount())
+        ])
+        instrument = self.lane_picker.currentData()
+        self.table.setUpdatesEnabled(False)
         for lane in range(self.table.rowCount()):
             for step in range(self.table.columnCount()):
-                hit = self.pattern["hits"].get(f"{lane}:{step}")
-                item = QTableWidgetItem("●" if hit is not None else "·")
+                hit = self.pattern["hits"].get(f"{instrument if piano else lane}:{step}")
+                active = hit is not None
+                if piano:
+                    active = active and self.row_note(lane) in hit.get("notes", [self.default_note(instrument)])
+                label = ("▰" if piano or not hit or not hit.get("notes") else
+                         note_name(hit["notes"][0]) if len(hit["notes"]) == 1 else "♬") if active else ""
+                item = QTableWidgetItem(label)
                 item.setTextAlignment(Qt.AlignCenter)
+                base = "#272333" if piano and self.in_scale(self.row_note(lane)) else "#1D2027"
+                item.setBackground(QColor(("#466e69" if lane % 2 else "#62528c") if active else
+                                          "#333344" if step % bar == 0 else base))
+                item.setData(Qt.AccessibleTextRole, f"{self.table.verticalHeaderItem(lane).text()}, step {step+1}, " +
+                             ("placed" if active else "empty"))
                 self.table.setItem(lane, step, item)
-        if position[0] >= 0:
+        if position[0] >= 0 and position[0] < self.table.rowCount() and position[1] < self.table.columnCount():
             self.table.setCurrentCell(*position)
+        self.table.setUpdatesEnabled(True)
         self.draw_waveform()
 
+    def zoom(self, offset):
+        header = self.table.horizontalHeader()
+        width = max(22, min(72, header.defaultSectionSize() + offset))
+        header.setDefaultSectionSize(width)
+        self.studio.prefs.setValue("beatGridWidth", width)
+
+    def change_view(self, index):
+        self.redraw()
+        if index == 2:
+            self.choose_instrument(index)
+
+    def choose_instrument(self, _):
+        lane = self.lane_picker.currentData()
+        if lane is not None:
+            self.octave.setValue(2 if self.pattern["lanes"][lane].get("voice") == "Bass" else 3)
+        self.redraw()
+
+    def current_lane(self):
+        if self.mode.currentIndex() == 2:
+            return self.lane_picker.currentData()
+        return self.table.currentRow()
+
+    def selected_blocks(self):
+        positions = [(i.row(), i.column()) for i in self.table.selectedIndexes()]
+        if self.mode.currentIndex() == 2:
+            lane = self.current_lane()
+            if lane is None:
+                return {}
+            positions = [(lane, step) for _, step in positions]
+        return {(lane, step): self.pattern["hits"][f"{lane}:{step}"]
+                for lane, step in positions if f"{lane}:{step}" in self.pattern["hits"]}
+
+    def copy_blocks(self):
+        selected = self.selected_blocks()
+        if selected:
+            top = min(lane for lane, _ in selected)
+            left = min(step for _, step in selected)
+            self.copied = [(lane-top, step-left, copy.deepcopy(hit))
+                           for (lane, step), hit in selected.items()]
+
+    def paste_blocks(self, offset=False):
+        lane = self.current_lane()
+        step = self.table.currentColumn()
+        if lane is None or lane < 0 or step < 0 or not self.copied:
+            return
+        if offset:
+            step += 1 + max(s for _, s, _ in self.copied)
+        cells = {f"{lane+r}:{step+s}": copy.deepcopy(hit) for r, s, hit in self.copied
+                 if lane+r < len(self.pattern["lanes"]) and step+s < self.table.columnCount()}
+        if cells:
+            self.remember()
+            self.pattern["hits"].update(cells)
+            self.redraw()
+
+    def delete_blocks(self):
+        if self.mode.currentIndex() == 2:
+            for index in self.table.selectedIndexes():
+                if index.data(Qt.AccessibleTextRole).endswith("placed"):
+                    self.toggle_hit(index.row(), index.column())
+            return
+        selected = self.selected_blocks()
+        if selected:
+            self.remember()
+            for lane, step in selected:
+                del self.pattern["hits"][f"{lane}:{step}"]
+            self.redraw()
+
+    def row_note(self, row):
+        return (int(self.octave.value()) + 1) * 12 + 23 - row
+
+    def in_scale(self, note):
+        return (note - self.pattern.get("key", 0)) % 12 in SCALES[self.pattern.get("scale", "Major")]
+
+    def default_note(self, lane):
+        base = 36 if self.pattern["lanes"][lane].get("voice") == "Bass" else 60
+        return base + self.pattern.get("key", 0)
+
+    def musical_setting(self, key, value):
+        self.setting(key, value)
+        self.redraw()
+
+    def change_meter(self, value):
+        if value == self.pattern.get("meter", "4/4"):
+            return
+        beats, division = METERS[value]
+        last = max((int(key.split(":")[1]) for key in self.pattern["hits"]), default=0)
+        required = last // (beats * division) + 1
+        if required > 16:
+            self.note.setText("This meter needs more than 16 bars to preserve your blocks.")
+            self.redraw()
+            return
+        self.setting("meter", value)
+        self.pattern["bars"] = max(required, self.pattern["bars"])
+        self.redraw()
+
+    def filter_library(self, value):
+        for i in range(self.library.count()):
+            item = self.library.item(i)
+            item.setHidden(value.casefold() not in item.text().casefold())
+
+    def add_voice(self):
+        item = self.library.currentItem()
+        if not item or item.isHidden() or len(self.pattern["lanes"]) >= 16:
+            return
+        voice = item.data(Qt.UserRole)
+        self.remember()
+        self.pattern["lanes"].append(dict(name=voice, voice=voice))
+        self.redraw()
+        lane = len(self.pattern["lanes"])-1
+        if self.mode.currentIndex() == 2 and voice in PITCHED:
+            self.lane_picker.setCurrentIndex(self.lane_picker.findData(lane))
+        elif self.mode.currentIndex() != 2:
+            self.table.setCurrentCell(lane, 0)
+
+    def place_sound(self, voice, step):
+        lanes = self.pattern["lanes"]
+        lane = next((i for i, sound in enumerate(lanes) if sound.get("voice") == voice), None)
+        if lane is None and len(lanes) >= 16:
+            self.note.setText("All 16 lanes are in use.")
+            return
+        self.remember()
+        if lane is None:
+            lane = len(lanes)
+            lanes.append(dict(name=voice, voice=voice))
+        self.pattern["hits"].setdefault(f"{lane}:{step}", {})
+        self.redraw()
+        self.table.setCurrentCell(lane, step)
+
+    def audition_voice(self):
+        item = self.library.currentItem()
+        if item and not item.isHidden():
+            voice = item.data(Qt.UserRole)
+            pattern = new_pattern(self.pattern["bpm"])
+            pattern.update(lanes=[dict(name=voice, voice=voice)], hits={"0:0": {}})
+            self.output("preview", pattern, audition=True)
+
+    def tap(self):
+        import time
+        now = time.monotonic()
+        if self.taps and now-self.taps[-1] > 2:
+            self.taps.clear()
+        self.taps = (self.taps + [now])[-5:]
+        if len(self.taps) > 1 and self.taps[-1] > self.taps[0]:
+            self.bpm.setValue(round(60*(len(self.taps)-1)/(self.taps[-1]-self.taps[0])))
+
+    def play_pause(self):
+        if self.studio.beat_preview and self.studio.player:
+            self.paused = not self.paused
+            self.studio.output.pause(self.paused or not self.studio.player.running)
+            if self.paused:
+                self.studio.timer.stop()
+                self.note.setText("Preview paused.")
+            else:
+                self.studio.timer.start()
+                self.note.setText("Playing preview.")
+        else:
+            self.output("preview")
+
+    def chord(self):
+        lane = self.lane_picker.currentData()
+        if lane is None:
+            self.note.setText("Add a pitched instrument from the library first.")
+            return
+        shapes = {"Major": (0, 4, 7), "Minor": (0, 3, 7), "Diminished": (0, 3, 6),
+                  "Augmented": (0, 4, 8), "Sus2": (0, 2, 7), "Sus4": (0, 5, 7),
+                  "Dominant 7": (0, 4, 7, 10), "Major 7": (0, 4, 7, 11),
+                  "Minor 7": (0, 3, 7, 10), "Add9": (0, 4, 7, 14)}
+        quality, ok = QInputDialog.getItem(self, "Chord", "Quality", list(shapes), 0, False)
+        if not ok:
+            return
+        inversion, ok = QInputDialog.getInt(self, "Chord inversion", "Inversion", 0, 0,
+                                           len(shapes[quality])-1)
+        if not ok:
+            return
+        root = self.row_note(self.table.currentRow()) if self.table.currentRow() >= 0 else self.default_note(lane)
+        notes = [root + interval + (12 if i < inversion else 0)
+                 for i, interval in enumerate(shapes[quality])]
+        if any(n > 127 for n in notes) or (self.lock_scale.isChecked() and not all(map(self.in_scale, notes))):
+            self.note.setText("This chord is outside the current scale or playable range.")
+            return
+        self.remember()
+        self.pattern["hits"][f"{lane}:{max(0, self.table.currentColumn())}"] = dict(notes=sorted(notes), steps=4)
+        self.redraw()
+
+    def progression(self):
+        lane = self.lane_picker.currentData()
+        if lane is None:
+            self.note.setText("Add a pitched instrument from the library first.")
+            return
+        degrees = SCALES[self.pattern.get("scale", "Major")]
+        if len(degrees) != 7:
+            self.note.setText("Choose a seven-note scale to build diatonic triads.")
+            return
+        options = {"I–V–vi–IV": (0, 4, 5, 3), "I–IV–V": (0, 3, 4),
+                   "ii–V–I": (1, 4, 0), "vi–IV–I–V": (5, 3, 0, 4),
+                   "i–VI–III–VII": (0, 5, 2, 6), "i–iv–v": (0, 3, 4)}
+        choice, ok = QInputDialog.getItem(self, "Diatonic progression", "Scale degrees",
+                                          list(options), 0, False)
+        if not ok:
+            return
+        self.remember()
+        bar = steps_per_bar(self.pattern)
+        first = max(0, self.table.currentColumn()) // bar
+        sequence = options[choice]
+        count = min(16-first, len(sequence))
+        self.pattern["bars"] = max(self.pattern["bars"], first+count)
+        for i, degree in enumerate(sequence[:count]):
+            tones = [self.default_note(lane) + degrees[n%7] + 12*(n//7)
+                     for n in (degree, degree+2, degree+4)]
+            self.pattern["hits"][f"{lane}:{(first+i)*bar}"] = dict(notes=tones, steps=bar)
+        self.redraw()
+
     def draw_waveform(self):
-        i = self.table.currentRow()
+        i = -1 if self.mode.currentIndex() == 2 else self.table.currentRow()
         lane = self.pattern["lanes"][i] if 0 <= i < len(self.pattern["lanes"]) else {}
         source = self.pattern.get("waveforms", {}).get(lane.get("path"))
         self.waveform.setVisible(bool(source))
@@ -290,7 +699,7 @@ class BeatLab(QDialog):
             self.redraw()
 
     def setting(self, key, value):
-        if self.pattern[key] != value:
+        if self.pattern.get(key) != value:
             self.remember()
             self.pattern[key] = value
 
@@ -300,10 +709,37 @@ class BeatLab(QDialog):
             return
         self.setting("bars", bars)
         self.pattern["hits"] = {k: h for k, h in self.pattern["hits"].items()
-                                if int(k.split(":")[1]) < bars * 16}
+                                if int(k.split(":")[1]) < bars * steps_per_bar(self.pattern)}
         self.redraw()
 
+    def click_cell(self, lane, step):
+        if not QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+            self.toggle_hit(lane, step)
+
     def toggle_hit(self, lane, step):
+        if self.mode.currentIndex() == 2:
+            instrument = self.lane_picker.currentData()
+            if instrument is None:
+                self.note.setText("Add a pitched instrument from the library first.")
+                return
+            note = self.row_note(lane)
+            key = f"{instrument}:{step}"
+            hits = self.pattern["hits"]
+            hit = hits.get(key)
+            tones = list(hit.get("notes", [self.default_note(instrument)])) if hit is not None else []
+            if note not in tones and (len(tones) >= 8 or (self.lock_scale.isChecked() and not self.in_scale(note))):
+                return
+            self.remember()
+            if note in tones:
+                tones.remove(note)
+            else:
+                tones.append(note)
+            if tones:
+                hits[key] = {**(hit or {}), "notes": sorted(tones)}
+            else:
+                hits.pop(key, None)
+            self.redraw()
+            return
         if self.mode.currentIndex() == 1:
             self.place_brick(lane, step, self.brick.currentItem().text())
             return
@@ -327,7 +763,7 @@ class BeatLab(QDialog):
         self.redraw()
 
     def preset_hits(self):
-        if any("path" in lane for lane in self.pattern["lanes"]) and QMessageBox.question(
+        if self.pattern["hits"] and QMessageBox.question(
             self, "Load preset", "Replace the current samples and hits with the starter kit?"
         ) != QMessageBox.Yes:
             return
@@ -335,9 +771,10 @@ class BeatLab(QDialog):
         self.pattern["lanes"] = new_pattern(self.pattern["bpm"])["lanes"]
         self.pattern.pop("waveforms", None)
         self.pattern["hits"] = {
-            f"{lane}:{16*bar+step}": {}
+            f"{lane}:{steps_per_bar(self.pattern)*bar+step}": {}
             for lane, steps in enumerate(PRESETS[self.preset.currentText()])
             for bar in range(self.pattern["bars"]) for step in steps
+            if step < steps_per_bar(self.pattern)
         }
         self.redraw()
 
@@ -396,6 +833,7 @@ class BeatLab(QDialog):
         super().reject()
 
     def stop_preview(self):
+        self.paused = False
         if self.studio.beat_preview:
             self.studio.stop()
             self.studio.seek(self.insert_at)
@@ -426,8 +864,8 @@ class BeatLab(QDialog):
                 self.import_audio(count, transient=method == "Transient-assisted")
 
     def boundaries(self):
-        i = self.table.currentRow()
-        if i < 0 or "path" not in self.pattern["lanes"][i]:
+        i = self.current_lane()
+        if i is None or i < 0 or "path" not in self.pattern["lanes"][i]:
             self.note.setText("Select an imported sample row first.")
             return
         lane = self.pattern["lanes"][i]
@@ -441,7 +879,7 @@ class BeatLab(QDialog):
             self.draw_waveform()
 
     def hit_settings(self):
-        key = f"{self.table.currentRow()}:{self.table.currentColumn()}"
+        key = f"{self.current_lane()}:{self.table.currentColumn()}"
         hit = self.pattern["hits"].get(key)
         if hit is None:
             self.note.setText("Select a placed hit first.")
@@ -455,8 +893,18 @@ class BeatLab(QDialog):
         direction, ok = QInputDialog.getItem(self, "Direction", "Playback", ["Forward", "Reverse"],
                                             int(hit.get("reverse", False)), False)
         if ok:
+            pan, ok = QInputDialog.getInt(self, "Pan", "Left −100 / right +100", round(hit.get("pan", 0)*100), -100, 100)
+            if not ok:
+                return
+            duration = hit.get("steps", 4)
+            lane = self.current_lane()
+            if self.pattern["lanes"][lane].get("voice") in PITCHED:
+                duration, ok = QInputDialog.getInt(self, "Duration", "Sixteenth notes", duration, 1, 64)
+                if not ok:
+                    return
             self.remember()
-            hit.update(velocity=velocity/100, pitch=pitch, reverse=direction == "Reverse")
+            hit.update(velocity=velocity/100, pitch=pitch, reverse=direction == "Reverse",
+                       pan=pan/100, steps=duration)
 
     def save(self):
         name, ok = QInputDialog.getText(self, "Save beat pattern", "Name", text=self.pattern["name"])
@@ -471,8 +919,8 @@ class BeatLab(QDialog):
         self.note.setText(f"Saved “{pattern['name']}” in the project.")
 
     def audition(self):
-        lane = self.table.currentRow()
-        if lane < 0:
+        lane = self.current_lane()
+        if lane is None or lane < 0:
             self.note.setText("Select a sample row to audition.")
             return
         pattern = copy.deepcopy(self.pattern)
@@ -489,7 +937,7 @@ class BeatLab(QDialog):
         if not pattern["hits"]:
             self.note.setText("Place a hit or load a preset first.")
             return
-        seconds = pattern["bars"] * 240 / pattern["bpm"]
+        seconds = pattern["bars"] * steps_per_bar(pattern) * 15 / pattern["bpm"]
         repeat = action == "preview" and not audition and self.repeat.isChecked()
         if repeat and seconds > 30:
             self.note.setText("Loop preview supports patterns up to 30 seconds.")
@@ -507,8 +955,10 @@ class BeatLab(QDialog):
             directory = Path(tempfile.gettempdir()) / f"fusion-beat-{uid()}"
             target = directory / "preview.wav"
 
+        click = action == "preview" and not audition and self.metronome.isChecked()
+
         def work():
-            frames = render(pattern, target, studio.cancel)
+            frames = render(pattern, target, studio.cancel, metronome=click)
             if action == "timeline":
                 try:
                     media = analyze(target, cancel=studio.cancel)
@@ -525,6 +975,7 @@ class BeatLab(QDialog):
                 studio.msg.setText(f"Exported {target}")
                 return
             if action == "preview":
+                self.paused = False
                 studio.stop()
                 studio.loop.setChecked(False)
                 studio.beat_preview = Path(target)

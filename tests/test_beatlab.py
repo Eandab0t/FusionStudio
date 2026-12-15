@@ -43,3 +43,24 @@ class BeatLabAudio(unittest.TestCase):
         slices = chop(media, 2, True)
         self.assertAlmostEqual(slices[1]["start"], .88)
         self.assertEqual(chop(media, 2, False)[1]["start"], 1)
+
+    def test_chord_and_meter_timing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            beat = new_pattern(174)
+            beat.update(bars=4, meter="3/4", lanes=[dict(voice="Piano")],
+                        hits={"0:12": dict(notes=[69, 72, 76], steps=4, pan=1)})
+            path = Path(temp) / "chord.wav"
+            self.assertEqual(render(beat, path), round(RATE * 12 * 60 / 174))
+            with wave.open(str(path)) as wav:
+                pcm = np.frombuffer(wav.readframes(wav.getnframes()), "<i2").reshape(-1, 2)
+            start = round(RATE * 3 * 60 / 174)
+            self.assertFalse(pcm[:, 0].any())
+            self.assertFalse(pcm[:start, 1].any())
+            voice = pcm[start:start+12000, 1]
+            spectrum = abs(np.fft.rfft(voice * np.hanning(len(voice))))
+            for frequency in (440, 523.25, 659.25):
+                index = round(frequency * len(voice) / RATE)
+                self.assertGreater(max(spectrum[index-1:index+2]), spectrum.max() * .45)
+            beat["bpm"] = 120
+            self.assertEqual(render(beat, Path(temp) / "slower.wav"), RATE * 6)
+            self.assertIn("0:12", beat["hits"])

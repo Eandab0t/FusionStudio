@@ -74,3 +74,91 @@ while studio.busy and time.monotonic() < deadline:
 assert studio.d["clips"][0]["beat_pattern"] == pattern_id
 assert len(studio.d["beat_patterns"][pattern_id]["hits"]) == 5
 print("Beat Lab: mode switching, keyboard placement, undo, loop preview, timeline and project persistence passed")
+
+# Compose a new beat in A minor, then add a real chopped fixture.
+import numpy as np
+import wave
+from unittest.mock import patch
+from beatlab import KIT, NOTES, RATE
+from PyQt5.QtWidgets import QFileDialog, QInputDialog
+
+dialog = BeatLab(studio, new_pattern(174), button, row, spin)
+dialog.resize(1120, 640)
+dialog.show()
+dialog.activateWindow()
+dialog.bars.setValue(4)
+dialog.key.setCurrentText("A")
+dialog.scale.setCurrentText("Natural minor")
+dialog.lock_scale.setChecked(True)
+for lane, step in [(0, 0), (0, 8), (1, 4), (1, 12), (2, 2), (2, 6), (2, 10), (2, 14)]:
+    dialog.toggle_hit(lane, step)
+
+for voice in ("Bass", "Piano"):
+    dialog.library.setCurrentRow(list(KIT).index(voice))
+    dialog.add_voice()
+dialog.mode.setCurrentIndex(2)
+dialog.lane_picker.setCurrentIndex(0)
+bass = dialog.lane_picker.currentData()
+root_row = next(i for i in range(24) if dialog.row_note(i) == 45)
+dialog.toggle_hit(root_row, 0)
+dialog.toggle_hit(root_row-1, 0)  # A-sharp is outside A minor.
+assert dialog.pattern["hits"][f"{bass}:0"]["notes"] == [45]
+dialog.lane_picker.setCurrentIndex(1)
+piano = dialog.lane_picker.currentData()
+dialog.table.setCurrentCell(0, 0)
+with patch.object(QInputDialog, "getItem", return_value=("i–VI–III–VII", True)):
+    dialog.progression()
+assert len(dialog.pattern["hits"][f"{piano}:0"]["notes"]) == 3
+third = dialog.pattern["hits"][f"{piano}:0"]["notes"][1]
+dialog.octave.setValue(4)
+row_number = next(i for i in range(24) if dialog.row_note(i) == third)
+dialog.toggle_hit(row_number, 0)
+assert len(dialog.pattern["hits"][f"{piano}:0"]["notes"]) == 2
+
+fixture = Path(profile.name) / "original-break.wav"
+t = np.arange(RATE * 2) / RATE
+with wave.open(str(fixture), "wb") as wav:
+    wav.setparams((1, 2, RATE, 0, "NONE", ""))
+    wav.writeframes((12000 * np.sin(2*np.pi*200*t) * np.exp(-30*(t % .25))).astype("<i2").tobytes())
+dialog.mode.setCurrentIndex(3)
+with patch.object(QFileDialog, "getOpenFileName", return_value=(str(fixture), "")):
+    dialog.import_audio(4, transient=True)
+deadline = time.monotonic() + 12
+while (studio.busy or dialog.pending) and time.monotonic() < deadline:
+    QTest.qWait(20)
+assert len(dialog.pattern["lanes"]) == 9
+dialog.toggle_hit(5, 32)
+dialog.mode.setCurrentIndex(0)
+QTest.qWait(100)
+if prefix := os.environ.get("FUSION_COMPOSITION_SCREENSHOT"):
+    assert dialog.grab().save(prefix + "-blocks.png")
+    dialog.mode.setCurrentIndex(2)
+    dialog.lane_picker.setCurrentIndex(1)
+    dialog.octave.setValue(4)
+    QTest.qWait(100)
+    assert dialog.grab().save(prefix + "-piano.png")
+    dialog.mode.setCurrentIndex(0)
+target = Path(profile.name) / "composition.wav"
+with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+    dialog.output("export")
+deadline = time.monotonic() + 12
+while (studio.busy or dialog.pending) and time.monotonic() < deadline:
+    QTest.qWait(20)
+with wave.open(str(target)) as wav:
+    assert wav.getnframes() == round(RATE * 16 * 60 / 174)
+dialog.output("timeline")
+deadline = time.monotonic() + 12
+while (studio.busy or dialog.pending) and time.monotonic() < deadline:
+    QTest.qWait(20)
+linked = studio.d["clips"][-1]
+assert linked["bpm"] == 174
+composition = studio.d["beat_patterns"][linked["beat_pattern"]]
+assert composition["key"] == NOTES.index("A")
+assert composition["lanes"][5]["path"] == str(fixture)
+studio.save()
+studio.load(str(project))
+deadline = time.monotonic() + 12
+while studio.busy and time.monotonic() < deadline:
+    QTest.qWait(20)
+assert studio.d["beat_patterns"][linked["beat_pattern"]] == composition
+print("Composition: A minor bass, edited polyphonic chords, sample chopping, export and reopen passed")
