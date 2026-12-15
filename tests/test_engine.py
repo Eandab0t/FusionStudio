@@ -105,10 +105,6 @@ class Audio(unittest.TestCase):
             )
             self.assertAlmostEqual(analyze(p)["duration"], 12, delta=0.04)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_production_edge_and_filter_automation(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "tone.wav"
@@ -130,3 +126,7 @@ if __name__ == "__main__":
             self.assertGreater(np.std(pcm[5000:15000, 0]), .1)
             self.assertLess(np.std(pcm[30000:41000, 0]), .02)
             self.assertGreater(np.std(pcm[45000:55000, 0]), .1)
+
+
+if __name__ == "__main__":
+    unittest.main()
