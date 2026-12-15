@@ -318,6 +318,7 @@ class BeatLab(QDialog):
         self.pending = False
         self.paused = False
         self.copied = []
+        self.jam_snapshot = None
         self.studio = studio
         self.insert_at = studio.posn
         self.pattern = copy.deepcopy(pattern)
@@ -369,7 +370,7 @@ class BeatLab(QDialog):
         pad_scroll.setMaximumHeight(425)
         pad_scroll.setWidget(self.sampler)
         self.show_pads.toggled.connect(pad_scroll.setVisible)
-        layout.addWidget(row(self.show_pads,
+        layout.addWidget(row(self.show_pads, button("Test / Jam", self.jam),
                              button("Play / pause", self.play_pause),
                              button("Stop", self.stop_preview),
                              button("Project BPM", lambda: self.bpm.setValue(round(studio.d["bpm"])))))
@@ -439,6 +440,22 @@ class BeatLab(QDialog):
                              button("Close", self.reject)))
         self.redraw()
         QTimer.singleShot(0, self.sampler.prepare)
+
+    def jam(self):
+        if self.jam_snapshot is None:
+            self.jam_snapshot = (copy.deepcopy(self.pattern), list(self.history), list(self.future))
+            self.note.setText("Jam active. Audition or edit freely. Choose Test / Jam to keep or discard edits.")
+            return
+        choice = QMessageBox.question(self, "End jam", "Keep the temporary edits in Beat Lab?",
+                                      QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        if choice == QMessageBox.Cancel:
+            return
+        self.stop_preview()
+        if choice == QMessageBox.No:
+            self.pattern, self.history, self.future = self.jam_snapshot
+            self.redraw()
+        self.jam_snapshot = None
+        self.note.setText("Jam ended. Save the pattern to keep accepted edits in the project.")
 
     def eventFilter(self, watched, event):
         from PyQt5.QtCore import QEvent
@@ -1056,6 +1073,9 @@ class BeatLab(QDialog):
             self.redraw()
 
     def save(self):
+        if self.jam_snapshot is not None:
+            self.note.setText("End Test / Jam before saving the pattern.")
+            return
         name, ok = QInputDialog.getText(self, "Save beat pattern", "Name", text=self.pattern["name"])
         if ok and name.strip():
             self.pattern["name"] = name.strip()[:100]
@@ -1078,6 +1098,9 @@ class BeatLab(QDialog):
 
     def output(self, action, pattern=None, audition=False):
         studio = self.studio
+        if self.jam_snapshot is not None and action != "preview":
+            self.note.setText("End Test / Jam before exporting or inserting into the project.")
+            return
         if studio.busy:
             self.note.setText("Finish the active Fusion Studio job first.")
             return

@@ -80,7 +80,7 @@ def spin(a, b, v, fn=None, dec=2):
 
 def blank():
     return dict(
-        version=1,
+        version=2,
         clips=[],
         bpm=120,
         back="",
@@ -517,12 +517,10 @@ class Timeline(QWidget):
         w = self.w
         dx = (e.x() - pt.x()) / self.zoom
         dy = self.lane(e.y()) - self.lane(pt.y())
-        origin = w.origin()
-        step = 60 / w.d["bpm"] * w.snap.currentData()
         base = next(c for c in old["clips"] if c["id"] == k)
         t = end(base) if edge == "right" else base["start"]
-        if step:
-            dx = origin + round((t + dx - origin) / step) * step - t
+        if not e.modifiers() & Qt.ShiftModifier and not isinstance(edge, int):
+            dx = w.snap_time(t + dx, set(w.sel)) - t
         for c, a in zip(w.d["clips"], old["clips"]):
             if c["id"] not in w.sel:
                 continue
@@ -617,8 +615,9 @@ class Studio(QMainWindow):
                     ("Save as…", lambda: self.save(True)),
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
-                    ("Optional tools…", self.showTools),
+                    ("Extensions…", self.showTools),
                     ("Beat Lab…", self.showBeatLab),
+                    ("Prefabs…", self.showPrefabs),
                     ("Export…", self.export),
                 ],
             ),
@@ -628,6 +627,8 @@ class Studio(QMainWindow):
                     ("Undo", self.back),
                     ("Redo", lambda: self.back(True)),
                     ("Split at cursor", self.cut),
+                    ("Split at nearest beat", lambda: self.cut(1)),
+                    ("Split at nearest bar", lambda: self.cut(4)),
                     ("Duplicate", self.duplicate),
                     ("Copy", self.copy),
                     ("Paste", self.paste),
@@ -663,6 +664,7 @@ class Studio(QMainWindow):
                     ("Keyboard shortcuts…", self.shortcuts),
                     ("Workspace layout…", self.layoutChooser),
                     ("Appearance…", self.appearance),
+                    ("Settings…", self.settingsHub),
                 ],
             ),
             (
@@ -732,6 +734,7 @@ class Studio(QMainWindow):
         )
         self.ecoToggle.toggled.connect(self.setEco)
         bar.addWidget(self.ecoToggle)
+        bar.addWidget(button("Settings", self.settingsHub))
         export = button("Export…", self.export)
         export.setObjectName("hot")
         bar.addWidget(export)
@@ -793,8 +796,11 @@ class Studio(QMainWindow):
         self.clock = QLabel()
         self.clock.setMinimumWidth(136)
         self.snap = QComboBox()
-        for s, n in [("Free", 0), ("¼ beat", 0.25), ("Beat", 1), ("Bar", 4)]:
+        for s, n in [("Free", 0), ("¼ beat", .25), ("Beat", 1), ("Bar", 4),
+                     ("½ beat", .5), ("⅛ beat", .125), ("1/16 beat", .0625),
+                     ("Clip edge", "edge"), ("Playhead", "playhead"), ("Transient", "transient")]:
             self.snap.addItem(s, n)
+        self.snap.setToolTip("Choose snapping. Hold Shift while dragging to bypass.")
         self.loop = QCheckBox("Loop clip")
         self.loop.setToolTip("Repeat the arrangement within the selected clip bounds")
         self.follow = QCheckBox("Follow")
@@ -910,6 +916,11 @@ class Studio(QMainWindow):
         self.refresh()
         self.applyAppearance()
         self.applyLayout(self.prefs.value("layout", "Studio"))
+        import engine
+        engine.ANALYSIS_LIMIT = self.prefs.value("analysisCacheMiB", 2048, type=int)*1024**2
+        profile = self.prefs.value("performanceProfile", "")
+        if profile:
+            self.applyPerformance(profile)
         auto = self.menuActions["Check for updates automatically"]
         auto.setCheckable(True)
         auto.setChecked(self.prefs.value("autoUpdates", False, type=bool))
@@ -1277,6 +1288,59 @@ class Studio(QMainWindow):
         elif manual:
             self.msg.setText(result)
 
+    def settingsHub(self):
+        import engine
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Fusion Studio Settings")
+        dialog.resize(490, 450)
+        layout = QVBoxLayout(dialog)
+        search = QLineEdit()
+        search.setPlaceholderText("Search settings")
+        layout.addWidget(search)
+        entries = []
+
+        def action(label, fn):
+            control = button(label, fn)
+            entries.append((label, control))
+            layout.addWidget(control)
+
+        def cache_limit():
+            current = self.prefs.value("analysisCacheMiB", 2048, type=int)
+            size, ok = QInputDialog.getInt(dialog, "Analysis cache", "Limit (MiB)", current, 0, 32768, 64)
+            if ok:
+                self.prefs.setValue("analysisCacheMiB", size)
+                engine.ANALYSIS_LIMIT = size*1024**2
+                threading.Thread(target=engine.prune_cache, daemon=True).start()
+
+        action("Appearance and accessibility", self.appearance)
+        action("Workspace layout", self.layoutChooser)
+        action("Keyboard shortcuts", self.shortcuts)
+        action("Performance profile", self.choosePerformance)
+        action("Storage · waveform and beat analysis cache", cache_limit)
+        action("Network · check for updates", lambda: self.checkUpdate(manual=True))
+        action("Extensions · manage optional tools", lambda: (dialog.accept(), self.showTools()))
+        action("Diagnostics · about this build", self.about)
+        search.textChanged.connect(lambda value: [
+            control.setVisible(value.strip().casefold() in label.casefold())
+            for label, control in entries
+        ])
+        layout.addStretch()
+        layout.addWidget(button("Close", dialog.accept))
+        dialog.exec_()
+
+    def choosePerformance(self):
+        profiles = ["Battery Saver", "Balanced", "High Quality"]
+        current = self.prefs.value("performanceProfile", "Balanced")
+        selected, ok = QInputDialog.getItem(self, "Performance", "Preview profile", profiles,
+                                          profiles.index(current) if current in profiles else 1, False)
+        if ok:
+            self.prefs.setValue("performanceProfile", selected)
+            self.applyPerformance(selected)
+
+    def applyPerformance(self, profile):
+        self.ecoToggle.setChecked(profile == "Battery Saver")
+        self.timer.setInterval(15 if profile == "High Quality" else 30 if self.eco else 20)
+
     def about(self):
         QMessageBox.about(
             self,
@@ -1453,6 +1517,8 @@ class Studio(QMainWindow):
         self.libraryPane.setVisible(self.libraryToggle.isChecked())
 
     def setEco(self, on):
+        if on == self.eco:
+            return
         self.eco = on
         if on:
             self.previousWorkers = self.manager.slots.value()
@@ -1843,7 +1909,12 @@ class Studio(QMainWindow):
         beats = QSpinBox()
         beats.setRange(1, 128)
         beats.setValue(8)
-        form.addRow("Beats", beats)
+        form.addRow("Beats", row(beats, *[
+            button(str(length), lambda n=length: beats.setValue(n), f"Set overlap to {length} beats")
+            for length in (4, 8, 16, 32)
+        ]))
+        key_a, key_b = a.get("key", "?"), b.get("key", "?")
+        form.addRow("Harmony", QLabel(f"{camelot(key_a)} → {camelot(key_b)} · {harmony(key_a, key_b)[1]}"))
         summary = QLabel()
         form.addRow("Nearest overlap", summary)
         form.addRow("Incoming rate", QLabel(f"{speed:.3f} ×  •  pitch locked"))
@@ -1955,9 +2026,36 @@ class Studio(QMainWindow):
             "Aligned to nearest beat. Check drift by ear, especially on vocals."
         )
 
-    def cut(self):
+    def snap_time(self, t, excluded=(), mode=None):
+        mode = self.snap.currentData() if mode is None else mode
+        if isinstance(mode, (float, int)):
+            if not mode:
+                return t
+            origin = self.origin()
+            step = 60 / self.d["bpm"] * mode
+            return origin + round((t-origin)/step)*step
+        candidates = []
+        if mode == "playhead":
+            candidates = [self.posn]
+        elif mode == "edge":
+            candidates = [edge for c in self.d["clips"] if c["id"] not in excluded
+                          for edge in (c["start"], end(c))]
+        elif mode == "transient":
+            for clip in self.d["clips"]:
+                if clip["id"] in excluded or not clip["start"] <= t <= end(clip):
+                    continue
+                peaks = self.media.get(clip["path"], {}).get("peaks", [])
+                source = clip["src"]+(t-clip["start"])*clip["speed"]
+                index = round(source*25)
+                for i in range(max(1, index-4), min(len(peaks), index+5)):
+                    if peaks[i]-peaks[i-1] > .10:
+                        candidates.append(clip["start"]+(i/25-clip["src"])/clip["speed"])
+        nearest = min(candidates, key=lambda v: abs(v-t), default=t)
+        return nearest if abs(nearest-t) <= .18 else t
+
+    def cut(self, grid=0):
         def do():
-            b = split(self.one(), self.posn)
+            b = split(self.one(), self.snap_time(self.posn, mode=grid))
             self.d["clips"].append(b)
             self.sel = {b["id"]}
 
@@ -2088,9 +2186,18 @@ class Studio(QMainWindow):
         self.showMedia()
         self.manager.tabs.setCurrentIndex(2)
 
+    def showPrefabs(self, sampler=None):
+        if not self.prefs.value("prefabs", False, type=bool):
+            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Extensions.")
+            if sampler is None:
+                self.showTools()
+            return
+        from prefabs import Prefabs
+        Prefabs(self, button, row, sampler).exec_()
+
     def showBeatLab(self):
         if not self.prefs.value("beatLab", False, type=bool):
-            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Optional tools first.")
+            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Extensions first.")
             self.showTools()
             return
         if self.busy:
@@ -2562,7 +2669,7 @@ class Studio(QMainWindow):
                 raise ValueError("Choose a new project name.")
         if str(Path(dest).resolve()) in self.d["files"]:
             raise ValueError("Cannot overwrite source.")
-        atomic(dest, self.d)
+        save_project(dest, self.d)
         self.path = dest
         self.dirty = False
         self.recovery.unlink(missing_ok=True)
@@ -2581,10 +2688,10 @@ class Studio(QMainWindow):
                 self.load(p)
 
     def load(self, path):
-        d = json.loads(Path(path).read_text()) if path else blank()
+        d = migrate_project(json.loads(Path(path).read_text())) if path else blank()
         if any(not isinstance(x, str) or not os.path.isabs(x) for x in d["files"]):
             raise ValueError("Expected absolute paths.")
-        if d["version"] != 1 or len(d["lanes"]) != 16:
+        if len(d["lanes"]) != 16:
             raise ValueError("Unsupported project.")
         number(d["bpm"], 30, 300)
         for c in d["clips"]:
@@ -2657,6 +2764,13 @@ def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
     QPushButton,QComboBox,QLineEdit,QDoubleSpinBox,QHeaderView::section,#inspector QPushButton,#inspector QDoubleSpinBox{background:#292D36;border:1px solid #393E4A;border-radius:2px;padding:5px}
     QPushButton:hover,QPushButton:focus,#inspector QPushButton:hover{border-color:#A38BFF}
     QPushButton:checked,QPushButton#hot,#inspector QPushButton:checked{background:#A38BFF;color:#101115}
+    QCheckBox,QRadioButton{spacing:6px}
+    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#171920}
+    QCheckBox::indicator:checked,QRadioButton::indicator:checked{background:#48C3B2;border:3px solid #313748;width:10px;height:10px}
+    QCheckBox::indicator:disabled,QRadioButton::indicator:disabled{background:#31343E;border-color:#535763}
+    QCheckBox:focus,QRadioButton:focus{color:#A38BFF}
+    QTabBar::tab{background:#252935;padding:7px;border-bottom:2px solid #252935}
+    QTabBar::tab:selected{border-color:#48C3B2;background:#353344}
     QTreeWidget{background:#16181E;alternate-background-color:#1D2027;border:none}
     QTreeWidget::item{padding:4px} QTreeWidget::item:selected{background:#483C6B}
     QProgressBar{background:#1D2027;text-align:center;border:1px solid #424652}

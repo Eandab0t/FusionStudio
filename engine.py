@@ -2,6 +2,7 @@
 
 import json, hashlib, os, subprocess as sp, tempfile, uuid, math
 from pathlib import Path
+from functools import lru_cache
 import numpy as np
 
 CACHE = Path.home() / ".cache/fusion-studio"
@@ -22,16 +23,59 @@ def uid():
 
 def atomic(path, data):
     path = Path(path)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-        json.dump(data, f, allow_nan=False)
-    os.replace(f.name, path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+            temporary = Path(f.name)
+            json.dump(data, f, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+
+
+@lru_cache(maxsize=128)
+def _content_hash(path, signature):
+    with Path(path).open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if _signature(Path(path)) != signature:
+        raise ValueError("Source changed during reading. Try again.")
+    return digest
+
+
+def _signature(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def fingerprint(p):
-    if not Path(p).is_file():
+    path = Path(p).resolve()
+    if not path.is_file():
         raise ValueError("Missing local audio file")
-    s = Path(p).stat()
-    return hashlib.sha256(f"v3:{p}:{s.st_size}:{s.st_mtime_ns}".encode()).hexdigest()
+    return _content_hash(path, _signature(path))
+
+
+def migrate_project(data):
+    version = data.get("version")
+    if version not in (1, 2):
+        raise ValueError("Unsupported project version.")
+    return {**data, "version": 2}
+
+
+def save_project(path, data):
+    path = Path(path)
+    if path.is_file():
+        try:
+            old = json.loads(path.read_text())
+        except (ValueError, UnicodeError):
+            old = {}
+        if old.get("version") == 1:
+            backup = path.with_name(path.name + ".v1-backup")
+            if not backup.exists():
+                os.link(path, backup)
+    atomic(path, data)
 
 
 def rhythm(env):
@@ -60,11 +104,16 @@ def rhythm(env):
     return float(bpm), float(offset), round(float(ac[i]), 2)
 
 
-def prune_cache(limit=128 * 1024 * 1024):
+ANALYSIS_LIMIT = 2 * 1024 ** 3
+
+
+def prune_cache(limit=None):
+    limit = ANALYSIS_LIMIT if limit is None else limit
     # Only analysis cache entries. Never evict projects or stems.
     entries = []
     for f in CACHE.glob("*.json"):
-        if len(f.stem) != 64 or any(x not in "0123456789abcdef" for x in f.stem):
+        digest = f.stem.removeprefix("analysis-v4-")
+        if len(digest) != 64 or any(x not in "0123456789abcdef" for x in digest):
             continue
         try:
             stat = f.stat()
@@ -173,11 +222,19 @@ def automix(tracks, bpm, beats, optimize=True, start=0, lanes=(0, 1)):
 def analyze(file, force=False, cancel=None):
     p = str(Path(file).resolve())
     CACHE.mkdir(parents=True, exist_ok=True)
-    dest = CACHE / (fingerprint(p) + ".json")
+    dest = CACHE / ("analysis-v4-" + fingerprint(p) + ".json")
     if dest.exists() and not force:
         try:
-            return json.loads(dest.read_text())
-        except (OSError, ValueError):
+            data = json.loads(dest.read_text())
+            if not {"bpm", "offset", "key", "duration", "confidence", "artist", "peaks"} <= data.keys():
+                raise ValueError("Incomplete analysis cache")
+            data.update(path=p, title=data.get("tag_title") or Path(p).stem)
+            try:
+                os.utime(dest, None)
+            except OSError:
+                pass
+            return data
+        except (OSError, ValueError, AttributeError):
             pass
     info = json.loads(
         sp.check_output(
@@ -229,6 +286,7 @@ def analyze(file, force=False, cancel=None):
     data = dict(
         path=p,
         title=tags.get("title") or Path(p).stem,
+        tag_title=tags.get("title"),
         artist=tags.get("artist", ""),
         duration=samples / 12000,
         bpm=bpm,
@@ -237,8 +295,11 @@ def analyze(file, force=False, cancel=None):
         key=key,
         peaks=peaks,
     )
-    atomic(dest, data)
-    prune_cache()
+    try:
+        atomic(dest, data)
+        prune_cache()
+    except OSError:
+        pass  # Analysis stays usable when its disposable cache cannot be written.
     return data
 
 

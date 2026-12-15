@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import QDesktopServices, QPixmap, QImageReader
 import acquisition as backend
-from engine import analyze, atomic, clip, uid, fingerprint
+from engine import analyze, atomic, clip, uid
 
 
 def btn(label, fn):
@@ -44,8 +44,39 @@ def placeholder(s):
 
 
 def identity(source, remote, opt):
-    key = source if remote else fingerprint(source)
+    if remote:
+        key = source
+    else:
+        path = Path(source).resolve()
+        stat = path.stat()
+        key = [str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
     return hashlib.sha256(json.dumps([key, opt], sort_keys=True).encode()).hexdigest()
+
+
+def failure_advice(error):
+    # Only fixed, reviewed language crosses into UI and diagnostic exports.
+    detail = str(error).casefold()
+    cases = (
+        (("captcha", "not a bot", "bot verification", "confirm you’re not", "confirm you're not"),
+         "Provider verification required", "Complete verification in your browser, then import an authorized local file."),
+        (("sign in", "login", "authentication", "private video", "age-restricted"),
+         "Provider sign-in required", "Use the provider in your browser and import an authorized local file."),
+        (("429", "rate limit", "too many requests"), "Rate limited", "Wait before retrying."),
+        (("no space", "free on output", "gib to stage", "disk full"),
+         "Insufficient disk space", "Free space or choose an output directory on a different drive."),
+        (("timed out", "connection", "network", "resolve host"),
+         "Network error", "Check your connection and retry."),
+        (("unsupported", "no audio stream"),
+         "Unsupported media", "Choose a supported individual item or import a local file."),
+        (("unavailable", "404", "removed"), "Media unavailable", "Check that the original item is still available."),
+        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Extensions."),
+        (("install verified downloader", "extract", "update yt-dlp"),
+         "Downloader needs attention", "Check or repair the verified downloader in Extensions."),
+    )
+    if isinstance(error, InterruptedError):
+        return "Cancelled", "Choose Retry to restart the job."
+    return next(((title, action) for words, title, action in cases if any(w in detail for w in words)),
+                ("Media job failed", "Check the input, output folder, and Extensions status before retrying."))
 
 
 class Worker(QRunnable):
@@ -91,6 +122,7 @@ class Worker(QRunnable):
 class Manager(QDialog):
     updateJob = pyqtSignal(str, int, str)
     endJob = pyqtSignal(str, object)
+    versionsReady = pyqtSignal(str)
 
     def __init__(self, w):
         super().__init__(w)
@@ -114,7 +146,7 @@ class Manager(QDialog):
 
         dl = page("Download Media")
         local = page("Convert local files")
-        tools = page("Tools")
+        tools = page("Extensions")
         self.urls = QPlainTextEdit()
         self.urls.setPlaceholderText(
             "One permitted HTTP(S) media URL per line • individual items only"
@@ -157,6 +189,12 @@ class Manager(QDialog):
         )
         self.deps = QLabel()
         self.deps.setWordWrap(True)
+        self.deps.setText("Check installed extension versions.")
+        self.versions_pending = False
+        self.versionsReady.connect(self.showVersions)
+        description = QLabel("Media Downloader and Stem Separation install on demand. Beat Lab ships disabled and loads when opened.")
+        description.setWordWrap(True)
+        tools.addWidget(description)
         tools.addWidget(self.deps)
         tools.addLayout(
             row(
@@ -177,6 +215,10 @@ class Manager(QDialog):
         beats.setChecked(self.w.prefs.value("beatLab", False, type=bool))
         beats.toggled.connect(lambda enabled: self.w.prefs.setValue("beatLab", enabled))
         tools.addWidget(beats)
+        prefabs = QCheckBox("Enable local Prefabs library")
+        prefabs.setChecked(self.w.prefs.value("prefabs", False, type=bool))
+        prefabs.toggled.connect(lambda enabled: self.w.prefs.setValue("prefabs", enabled))
+        tools.addWidget(prefabs)
         tools.addWidget(btn("Restart Fusion Studio", self.w.restart))
         tabs.currentChanged.connect(lambda i: self.versions() if i == 2 else None)
         self.kind = combo("Audio only", "Video + audio")
@@ -247,6 +289,7 @@ class Manager(QDialog):
                 btn("Cancel", self.cancel),
                 btn("Retry", self.retry),
                 btn("Open folder", self.reveal),
+                btn("Error details…", self.errorDetails),
                 btn("Clear history", self.clear),
                 btn("Close", self.hide),
             )
@@ -278,6 +321,17 @@ class Manager(QDialog):
                 self.note.setText("History unavailable.")
 
     def versions(self):
+        if self.versions_pending:
+            return
+        self.deps.setText("Checking installed extensions…")
+        self.versions_pending = True
+        threading.Thread(target=self.readVersions, daemon=True).start()
+
+    def showVersions(self, result):
+        self.versions_pending = False
+        self.deps.setText(result)
+
+    def readVersions(self):
         statuses = []
         for name in ("ffmpeg", "ffprobe", "ffplay"):
             path = Path("/usr/bin") / name
@@ -306,7 +360,7 @@ class Manager(QDialog):
                 else "not managed"
             )
         )
-        self.deps.setText("   /   ".join(statuses))
+        self.versionsReady.emit("   /   ".join(statuses))
 
     def install(self):
         if self.active() or self.w.busy:
@@ -327,7 +381,7 @@ class Manager(QDialog):
             "remove-media": "Remove the optional downloader? Existing media stays on disk. Fusion Studio restarts when finished.",
         }
         if self.w.ask(prompts[kind]):
-            self.submit(kind, "Optional tools")
+            self.submit(kind, "Extensions")
 
     def switch(self, i):
         self.fmt.clear()
@@ -519,8 +573,10 @@ class Manager(QDialog):
             it.setText(
                 1, "Cancelled" if isinstance(value, InterruptedError) else "Failed"
             )
-            it.setText(3, str(value))
-            self.note.setText(str(value))
+            title, action = failure_advice(value)
+            j["failure"] = (title, action)
+            it.setText(3, title)
+            self.note.setText(f"{title}. {action}")
             return
         it.setText(1, "Completed")
         j["bar"].setValue(100)
@@ -536,7 +592,7 @@ class Manager(QDialog):
             if not self.active() and not self.w.busy:
                 QMessageBox.information(
                     self,
-                    "Optional tools",
+                    "Extensions",
                     message + " Fusion Studio will now reopen your project.",
                 )
                 self.w.restart()
@@ -624,6 +680,34 @@ class Manager(QDialog):
         if j["active"]:
             j["cancel"].set()
             j["it"].setText(1, "Stopping")
+
+    def errorDetails(self):
+        j = self.selected()
+        if "failure" not in j:
+            self.note.setText("Select a failed or cancelled job.")
+            return
+        title, action = j["failure"]
+        revision = Path(__file__).with_name("build-revision")
+        build = revision.read_text().strip()[:12] if revision.is_file() else "source build"
+        safe = f"Fusion Studio {build}\nJob: {j['type']}\n{title}\n{action}\n"
+        box = QMessageBox(QMessageBox.Warning, "Media diagnostics", title, QMessageBox.Close, self)
+        box.setInformativeText(action)
+        retry = box.addButton("Retry", QMessageBox.ActionRole)
+        repair = box.addButton("Extensions", QMessageBox.ActionRole)
+        copy = box.addButton("Copy diagnostics", QMessageBox.ActionRole)
+        save = box.addButton("Save diagnostics…", QMessageBox.ActionRole)
+        box.exec_()
+        selected = box.clickedButton()
+        if selected is retry:
+            self.retry()
+        elif selected is repair:
+            self.tabs.setCurrentIndex(2)
+        elif selected is copy:
+            QApplication.clipboard().setText(safe)
+        elif selected is save:
+            path = QFileDialog.getSaveFileName(self, "Save diagnostics", "fusion-diagnostics.txt", "Text (*.txt)")[0]
+            if path:
+                Path(path).write_text(safe)
 
     def retry(self):
         j = self.selected()

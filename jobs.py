@@ -1,6 +1,6 @@
 import os, subprocess as sp, tempfile, threading
 from pathlib import Path
-from engine import CACHE, fingerprint
+from engine import CACHE, fingerprint, uid
 
 
 def run(cmd, cancel, report, seconds=0, read_summary=False):
@@ -77,7 +77,7 @@ def export(path, args, options, total, cancel, report):
 def separate(path, mode, quality, cancel, report):
     repo = Path.home() / ".local/share/fusion-studio/models"
     exe = repo.parent / "venv/bin/demucs"
-    from acquisition import STEMS
+    from acquisition import MODEL_NAME, STEMS
 
     managed = STEMS / "venv/bin/python"
     cmd = [str(exe)]
@@ -103,7 +103,14 @@ with torch.serialization.safe_globals([
     main()
 """,
         ]
-    target = CACHE / "stems" / fingerprint(path) / quality
+    # Scope results to the selected model configuration and separation pipeline.
+    config = repo / "htdemucs.yaml"
+    model = fingerprint(config)[:16] if config.is_file() else ""
+    weights = repo / MODEL_NAME
+    if weights.is_file():
+        model += "-" + fingerprint(weights)[:16]
+    source_cache = CACHE / "stems" / fingerprint(path)
+    target = source_cache / ("htdemucs-v1-" + model) / quality
     names = ["vocals", "drums", "bass", "other"]
     picks = {
         "Vocals": ["vocals"],
@@ -111,10 +118,27 @@ with torch.serialization.safe_globals([
         "Both": ["vocals", "instrumental"],
         "Four stems": names,
     }[mode]
-    if not target.exists():
+    required = (*names, "instrumental")
+    def valid_entry(directory):
+        try:
+            return all((directory / (name + ".wav")).stat().st_size > 44 for name in required)
+        except OSError:
+            return False
+
+    siblings = sorted(target.parent.glob(quality + "-repair-*"))
+    candidates = [target, *siblings]
+    if not model:
+        candidates += sorted(source_cache.glob(f"htdemucs-v1-*/{quality}"))
+    hit = next((candidate for candidate in candidates if valid_entry(candidate)), None)
+    valid = hit is not None
+    if valid:
+        target = hit
+    if valid:
+        report("Cached stems found — reused successfully.")
+    else:
         if not exe.exists() or not (repo / "htdemucs.yaml").exists():
             raise ValueError(
-                f"Open File → Optional tools to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
+                f"Open File → Extensions to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as d:
@@ -158,5 +182,8 @@ with torch.serialization.safe_globals([
                 cancel,
                 report,
             )
+            if target.exists():
+                # Preserve any old paths used by projects. A repaired result gets a sibling.
+                target = target.with_name(quality + "-repair-" + uid())
             folder.rename(target)
     return [str(target / (n + ".wav")) for n in picks]

@@ -36,3 +36,7 @@ The block library, pitched lanes, piano roll, scale lock, chord tools, and sixte
 - Verify sample-exact timings and tuning against independently authorized reference audio.
 - Measure physical playback latency, underruns, and touch behavior on a Surface Pro 7.
 - Expand editable quantization divisions, multiple saved custom banks, and free-form song ordering beyond the current A–F chain.
+
+## Reliability follow-up
+
+See [reliability and architecture notes](docs/RELIABILITY.md) for completed work, remaining extension and audio milestones, and hardware validation gaps.

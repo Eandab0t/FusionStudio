@@ -65,9 +65,9 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 **Mix → Check mix levels** renders an offline analysis of audible lanes and reports integrated LUFS and true peak after limiting. It leaves project gain and files as they are. **Mix → Tracklist** creates a copyable list of audible clip start times.
 
-## Optional tools
+## Extensions
 
-Open **File → Optional tools** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
+Open **File → Extensions** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
 
 - **Media downloader** fetches authorized media. The local batch converter works offline without it. See the [media guide](docs/MEDIA.md).
 - **Stem separator** installs CPU-only Demucs and verifies the HTDemucs model checksum. Allow at least 2 GiB free for setup. On low-memory devices, try **Fast** first.
@@ -93,3 +93,5 @@ For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/ch
 ### Beat Lab
 
 Build beats in the optional native step sequencer, chop your own samples, and send the results into the arrangement. [Beat Lab guide](docs/BEAT_LAB.md)
+
+See the [reliability update notes](docs/RELIABILITY.md) for project migration, cache behavior, benchmark results, and rollback.

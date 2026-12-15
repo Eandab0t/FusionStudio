@@ -28,3 +28,5 @@ Adds Download Media, background manager, optional pinned yt-dlp setup, local FFm
 - Redesigned Beat Lab around composition blocks, original instruments, a piano roll, and diatonic chord tools.
 
 - Added the native 16-pad sampler, local Amen-source reconstruction, sample controls, live overdub, and A–F pattern chaining.
+
+- Added a settings hub, extension discovery, schema backups, persistent content-based analysis caching, media recovery guidance, Beat Lab jam isolation, and finer timeline snapping.

@@ -80,7 +80,10 @@ assert (
 )
 window.seek(11)
 window.play()
-QTest.qWait(350)
+for _ in range(75):
+    if window.player and window.player.running:
+        break
+    QTest.qWait(20)
 assert window.player and window.player.running
 window.edit(lambda: window.d.update(clips=original))
 QTest.qWait(800)

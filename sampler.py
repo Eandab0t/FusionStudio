@@ -224,7 +224,8 @@ class Sampler(QWidget):
         controls.addWidget(self.progress)
         controls.addWidget(row(button("Import Amen source…", lambda: self.browse(True)),
                                button("Assign sample…", lambda: self.browse(False)),
-                               button("Chop sample…", self.browse_chops), button("Trim pad…", self.trim)))
+                               button("Chop sample…", self.browse_chops), button("Trim pad…", self.trim),
+                               button("Prefabs…", lambda: lab.studio.showPrefabs(self))))
         self.caption = QLabel()
         controls.addWidget(self.caption)
         self.params = {}

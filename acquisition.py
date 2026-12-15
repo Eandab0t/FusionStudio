@@ -128,7 +128,7 @@ def process(args, cwd, cancel, report, progress=None, timeout=3600, proxy=False)
 
 def ytdlp():
     if not installed():
-        raise ValueError("Use Tools → Install verified downloader first.")
+        raise ValueError("Use Extensions → Install verified downloader first.")
     return [
         "/usr/bin/python3",
         "-I",
