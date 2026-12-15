@@ -22,3 +22,5 @@ Adds Download Media, background manager, optional pinned yt-dlp setup, local FFm
 
 - Added optional Beat Lab, a shared brick and step editor, sample chopping, looped preview, project patterns, and linked timeline clips.
 - Scoped main editing shortcuts to the main window.
+
+- Added manual and opt-in automatic checks for newer commits on the private main branch.

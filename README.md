@@ -32,6 +32,12 @@ If you already have the Debian package, run `sudo apt install ./fusion-studio_0.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
+## Check for updates
+
+Choose **Help → Check for updates** to compare the installed Git commit with the private repository’s `main` branch. Turn on **Help → Check for updates automatically** to check shortly after launch and every 15 minutes while Fusion Studio is open. The check needs internet access and a GitHub CLI sign-in with repository access. The install command above sets up GitHub CLI.
+
+When an update is available, **Help → Update instructions** opens this README. Run the install command again to apply the update. Editing works offline, and update checks leave installed files and project data untouched.
+
 ## Make your first mix
 
 1. Click **Import** or drop local audio onto the timeline. Preview songs from the library.

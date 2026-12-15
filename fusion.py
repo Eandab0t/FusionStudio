@@ -572,6 +572,7 @@ class Timeline(QWidget):
 class Studio(QMainWindow):
     progress = pyqtSignal(str)
     done = pyqtSignal(object)
+    updateResult = pyqtSignal(str, bool)
 
     def __init__(self):
         super().__init__()
@@ -605,6 +606,7 @@ class Studio(QMainWindow):
         self.manager = Manager(self)
         menu = self.menuBar()
         self.menuActions = {}
+        self.checkingUpdate = False
         for caption, items in [
             (
                 "&File",
@@ -667,6 +669,8 @@ class Studio(QMainWindow):
                 "&Help",
                 [
                     ("Guide and shortcuts", lambda: guide(self)),
+                    ("Check for updates…", lambda: self.checkUpdate(manual=True)),
+                    ("Check for updates automatically", self.automaticUpdates),
                     ("About Fusion Studio", self.about),
                 ],
             ),
@@ -906,6 +910,17 @@ class Studio(QMainWindow):
         self.refresh()
         self.applyAppearance()
         self.applyLayout(self.prefs.value("layout", "Studio"))
+        auto = self.menuActions["Check for updates automatically"]
+        auto.setCheckable(True)
+        auto.setChecked(self.prefs.value("autoUpdates", False, type=bool))
+        self.updateResult.connect(self.showUpdateResult)
+        self.updateTimer = QTimer(self)
+        self.updateTimer.setInterval(15 * 60 * 1000)
+        self.updateTimer.timeout.connect(self.checkUpdate)
+        if auto.isChecked():
+            self.updateTimer.start()
+            QTimer.singleShot(2000, lambda: auto.isChecked() and self.checkUpdate())
+
 
     def preference(self, key, default):
         try:
@@ -1222,6 +1237,45 @@ class Studio(QMainWindow):
             ):
                 self.prefs.setValue(key, value)
             self.applyAppearance()
+
+    def automaticUpdates(self):
+        enabled = self.menuActions["Check for updates automatically"].isChecked()
+        self.prefs.setValue("autoUpdates", enabled)
+        if enabled:
+            self.updateTimer.start()
+            self.checkUpdate(manual=True)
+        else:
+            self.updateTimer.stop()
+
+    def checkUpdate(self, manual=False):
+        if self.checkingUpdate:
+            return
+        from updates import check_update
+
+        self.checkingUpdate = True
+        if manual:
+            self.msg.setText("Checking GitHub for Fusion Studio updates…")
+
+        def worker():
+            result = check_update()
+            self.updateResult.emit(result, manual)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def showUpdateResult(self, result, manual):
+        self.checkingUpdate = False
+        if result == "available":
+            if manual or "Update instructions" not in self.menuActions:
+                self.msg.setText("A new Fusion Studio build is available. See Help → Update instructions.")
+            if "Update instructions" not in self.menuActions:
+                help_menu = self.menuActions["About Fusion Studio"].parent()
+                action = help_menu.addAction("Update instructions")
+                action.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(
+                    "https://github.com/Eandab0t/FusionStudio#install-or-update"
+                )))
+                self.menuActions["Update instructions"] = action
+        elif manual:
+            self.msg.setText(result)
 
     def about(self):
         QMessageBox.about(
