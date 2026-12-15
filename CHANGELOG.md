@@ -26,3 +26,5 @@ Adds Download Media, background manager, optional pinned yt-dlp setup, local FFm
 - Added manual and opt-in automatic checks for newer commits on the private main branch.
 
 - Redesigned Beat Lab around composition blocks, original instruments, a piano roll, and diatonic chord tools.
+
+- Added the native 16-pad sampler, local Amen-source reconstruction, sample controls, live overdub, and A–F pattern chaining.

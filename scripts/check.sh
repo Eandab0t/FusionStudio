@@ -20,3 +20,5 @@ fi
 /usr/bin/python3 tests/workspace_ui.py
 
 /usr/bin/python3 tests/beatlab_ui.py
+
+/usr/bin/python3 tests/mpc_ui.py

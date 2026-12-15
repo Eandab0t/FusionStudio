@@ -30,3 +30,9 @@ Alpha 2 delivers the media manager, opt-in verified backend, queue and offline c
 ### Composition follow-up
 
 The block library, pitched lanes, piano roll, scale lock, chord tools, and sixteen-bar composition workflow are available in Beat Lab. Next priorities are variable grid resolution, duration handles, pad recording, pattern arrangement, and repeatable tests on the target Surface.
+
+### MPC sampler follow-up
+
+- Verify sample-exact timings and tuning against independently authorized reference audio.
+- Measure physical playback latency, underruns, and touch behavior on a Surface Pro 7.
+- Expand editable quantization divisions, multiple saved custom banks, and free-form song ordering beyond the current A–F chain.

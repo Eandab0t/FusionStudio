@@ -36,3 +36,21 @@ The grid supports arrow navigation, Enter/Space placement, Delete, and Ctrl+C/V/
 [Previous Beat Lab](bench/beat-lab.png) · [Composition blocks](bench/beat-composition-blocks.png) · [Piano roll](bench/beat-composition-piano.png)
 
 A synthetic 16-bar, five-lane composition at 174 BPM rendered 973,241 frames in 346 ms. Peak renderer-process RSS was 61,400 KiB in the Debian development environment. This run excludes hardware audio, sample decoding, and the GUI.
+
+## MPC sampler
+
+Open Beat Lab and leave **Sampler** enabled above the timeline. Use **Import Amen source** to load a lawful four-bar, 140 BPM source from disk. The first import into a blank composition sets tempo to 165 BPM, four bars, 4/4, no swing and 1/16 quantization. **Add Amen loop** places the eight half-bar chops in order. Import other audio by dropping a local file on the sampler, assigning a file to the selected pad, or chopping a break across the current bank.
+
+Bank A is reserved for the Amen reconstruction. Bank B contains synthesized percussion; C and D contain the existing bass, synth and melodic voices. Bank E accepts your own samples. Drag a pad to a column to place its event. Pad parameters apply to that pad’s sequence lane. **Fit** follows the project’s tempo using repitch. **Warp** uses FFmpeg tempo stretching to preserve pitch. **Gate** releases an audition when its pad key is released. **Loop** sustains live pad auditions until release when Gate is enabled, and can repeat a sample into a longer event. **Trim pad** adjusts source start and length without modifying the WAV. The eight half-bar pads share a choke group.
+
+Use **Pad keys** to enable the displayed 4×4 keyboard map. Enter toggles Record, Space controls preview, and Escape leaves pad mode. Remap checks for duplicate assignments. Text and spinbox input keep their normal keys. Grid editing shortcuts remain scoped to the sequencer, including Alt+Left/Right for moving blocks and Ctrl+Z for undo. **Repeat bar** appends a copy of the selected bar. **Hit settings** adjusts duration, velocity, tuning and pan for a placed pad event.
+
+Record captures hits against a 1/16, 1/8 or 1/4 grid, or retains fractional timing with quantization off. Overdub loops a snapshot of the current pattern as backing and adds new hits to the take. A–F takes share the kit and the tempo. **Chain A–F** plays and exports nonempty takes in order, up to 16 bars total. The sampler is collapsible to make room for the grid and piano roll.
+
+### Amen source and accuracy
+
+BAP Studio credits a four-bar, 140 BPM recording attributed to gowers. Freesound lists [140 Bpm Amen Break Original (Processed)](https://freesound.org/people/gowers/sounds/202537/) as CC0 and offers the full WAV after sign-in. A CC0 label on an upload does not establish rights to audio the uploader did not own. The project ships no Winstons audio, BAP Studio downloads, or replacement drums in Bank A.
+
+The 16 names, keyboard mapping, tempo behavior, half-bar divisions, and shared choke follow the [published Groove description](https://bap.studio/grooves/amen-chops/). The original service’s sample-exact trim points, ghost-note boundaries, and per-pad tuning have not been verified. The initial single-hit cuts are a reconstruction and can be edited. The acceptance test uses an original synthetic recording to validate slice geometry, timing and audition rather than making an audio-identity claim.
+
+[Native sampler and sequencer screenshot](bench/mpc-sampler.png)

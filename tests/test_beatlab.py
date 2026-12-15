@@ -64,3 +64,38 @@ class BeatLabAudio(unittest.TestCase):
             beat["bpm"] = 120
             self.assertEqual(render(beat, Path(temp) / "slower.wav"), RATE * 6)
             self.assertIn("0:12", beat["hits"])
+
+    def test_amen_slice_order_repitch_warp_and_choke(self):
+        from sampler import amen_slices, pad_pcm
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "test-break.wav"
+            t = np.arange(round(RATE * 16 * 60 / 140)) / RATE
+            pcm = (np.sin(2 * np.pi * 440 * t) * 12000).astype("<i2")
+            with wave.open(str(source), "wb") as wav:
+                wav.setparams((1, 2, RATE, 0, "NONE", ""))
+                wav.writeframes(pcm.tobytes())
+            pads = amen_slices(str(source))
+            self.assertEqual(len(pads), 16)
+            for i in range(8):
+                self.assertAlmostEqual(pads[str(8+i)]["start"], i*120/140)
+                self.assertTrue(pads[str(8+i)]["choke"])
+            test = np.repeat((.3*np.sin(2*np.pi*440*t[:RATE]))[:, None], 2, axis=1)
+            pitched = pad_pcm({"source_bpm": 140}, 174, test)
+            warped = pad_pcm({"source_bpm": 140, "warp": True}, 174, test)
+            self.assertAlmostEqual(len(pitched)/RATE, 140/174, places=3)
+            self.assertLess(abs(len(warped)/RATE - 140/174), .05)
+            for signal, expected in ((pitched, 440*174/140), (warped, 440)):
+                channel = signal[:, 0]
+                peak = abs(np.fft.rfft(channel*np.hanning(len(channel)))).argmax()
+                self.assertLess(abs(peak*RATE/len(channel)-expected), 4)
+            pattern = new_pattern(165)
+            pattern.update(lanes=[{**pads["8"], "pad_id": "A:8"},
+                                  {**pads["9"], "pad_id": "A:9", "volume": 0}],
+                           hits={"0:0": {}, "1:2": {}})
+            target = Path(temp) / "choke.wav"
+            render(pattern, target)
+            with wave.open(str(target)) as wav:
+                output = np.frombuffer(wav.readframes(wav.getnframes()), "<i2").reshape(-1, 2)
+            boundary = round(RATE * 2 * 15 / 165)
+            self.assertGreater(np.max(abs(output[:boundary])), 1000)
+            self.assertFalse(output[boundary:].any())
