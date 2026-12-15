@@ -1710,6 +1710,11 @@ class Studio(QMainWindow):
         )
         automation.setMenu(preset)
         add(automation)
+        edge = QCheckBox("De-click clip edges (5 ms)")
+        edge.setChecked(bool(c.get("declick")))
+        edge.clicked.connect(lambda checked: self.edit(lambda: c.update(declick=.005 if checked else 0)))
+        add(edge)
+        add(button("Filter automation…", self.tonePoints))
 
         def put(**kw):
             self.edit(lambda: c.update(kw))
@@ -1841,6 +1846,17 @@ class Studio(QMainWindow):
                 c["sample"] = min(30, 30 * c["speed"], c["length"])
 
         self.edit(change)
+
+    def tonePoints(self):
+        selected = self.one()
+        old = selected.get("tone_points", [])
+        text = ", ".join(f"{x*100:g}:{y*100:g}" for x, y in old)
+        value, ok = QInputDialog.getText(self, "Low-pass automation",
+            "Enter clip % : low-pass mix %, separated by commas. Blank clears.", text=text)
+        if ok:
+            points = [tuple(float(v)/100 for v in pair.split(":")) for pair in value.split(",") if pair.strip()]
+            envelope({"tone_points": points}, "tone_points")
+            self.edit(lambda: selected.update(tone_points=points))
 
     def gainAtCursor(self):
         c = self.one()
@@ -2534,7 +2550,7 @@ class Studio(QMainWindow):
             return
         if not dest.lower().endswith("." + ext):
             dest += "." + ext
-        args = graph(cs, self.d["master"], a, z, int(hz))
+        args = graph(cs, self.d["master"], a, z, int(hz), offline=True)
         opts = {
             "mp3": ["-c:a", "libmp3lame", "-b:a", k + "k"],
             "wav": ["-c:a", "pcm_s" + b + "le"],
@@ -2689,6 +2705,20 @@ class Studio(QMainWindow):
 
     def load(self, path):
         d = migrate_project(json.loads(Path(path).read_text())) if path else blank()
+        if path and d.pop("portable_media", False):
+            folder = Path(path).resolve().parent
+            resolved = {}
+            for filename in d["files"]:
+                relative = Path(filename)
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise ValueError("Portable media paths must stay inside the project folder.")
+                target = (folder / relative).resolve()
+                if not target.is_relative_to(folder):
+                    raise ValueError("Portable media path is outside the project folder.")
+                resolved[filename] = str(target)
+            d["files"] = list(resolved.values())
+            for clip_data in d["clips"]:
+                clip_data["path"] = resolved[clip_data["path"]]
         if any(not isinstance(x, str) or not os.path.isabs(x) for x in d["files"]):
             raise ValueError("Expected absolute paths.")
         if len(d["lanes"]) != 16:
