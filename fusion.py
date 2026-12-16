@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import sys, time, copy, threading, os, traceback
+from functools import wraps
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
@@ -115,6 +116,38 @@ class Library(QTreeWidget):
         drag.exec_(Qt.CopyAction)
 
 
+def diagnostic_time(metric, timeline=False):
+    def decorate(func):
+        @wraps(func)
+        def measured(owner, *args, **kwargs):
+            studio = owner.w if timeline else owner
+            recorder = studio.diagnostic
+            if recorder is None:
+                return func(owner, *args, **kwargs)
+            start = time.perf_counter()
+            if metric == "timeline_paint_ms":
+                previous = recorder.last_paint
+                recorder.last_paint = start
+                if previous is not None:
+                    recorder.add("timeline_frame_interval_ms", (start-previous)*1000)
+                if recorder.last_input is not None:
+                    interaction, when = recorder.last_input
+                    if start - when < .25:
+                        recorder.add(interaction + "_input_to_paint_ms", (start-when)*1000)
+                        if previous is not None and start-previous < .25:
+                            recorder.add("interaction_frame_interval_ms", (start-previous)*1000)
+                    recorder.last_input = None
+            elif metric == "drag_handler_ms" and owner.drag:
+                recorder.last_input = "drag", start
+            try:
+                return func(owner, *args, **kwargs)
+            finally:
+                if metric != "drag_handler_ms" or owner.drag:
+                    recorder.add(metric, (time.perf_counter()-start)*1000)
+        return measured
+    return decorate
+
+
 class Timeline(QWidget):
     zoom = 48
     h = 96
@@ -149,6 +182,7 @@ class Timeline(QWidget):
             self.h - 6,
         )
 
+    @diagnostic_time("waveform_render_ms", timeline=True)
     def peaks(self, p, m, c, box, r, color):
         # Cache geometry in 256-pixel tiles. No per-sample paint work on cursor motion.
         z = self.zoom
@@ -175,6 +209,8 @@ class Timeline(QWidget):
         last = min(box.width() - 1, r.right() - box.left()) // 256
         for tile in range(first, last + 1):
             key = base + (tile,)
+            if self.w.diagnostic is not None:
+                self.w.diagnostic.count("waveform_cache_hits" if key in self.tiles else "waveform_cache_misses")
             if key not in self.tiles:
                 lines = []
                 span = max(1, math.ceil(step * 25 * c["speed"] / z))
@@ -203,6 +239,7 @@ class Timeline(QWidget):
             p.drawLines(self.tiles[key])
             p.restore()
 
+    @diagnostic_time("timeline_paint_ms", timeline=True)
     def paintEvent(self, e):
         p = QPainter(self)
         w = self.w
@@ -509,6 +546,7 @@ class Timeline(QWidget):
             return
         w.seek(max(0, (e.x() - 142) / self.zoom))
 
+    @diagnostic_time("drag_handler_ms", timeline=True)
     def mouseMoveEvent(self, e):
         if not self.drag:
             self.showHandle(*self.hit(e.pos()))
@@ -574,6 +612,9 @@ class Studio(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        self.diagnostic = None
+        self.diagnostic_load = None
+        self.diagnostics_dialog = None
         self.d = blank()
         self.media = {}
         self.sel = set()
@@ -673,6 +714,7 @@ class Studio(QMainWindow):
                     ("Guide and shortcuts", lambda: guide(self)),
                     ("Check for updates…", lambda: self.checkUpdate(manual=True)),
                     ("Check for updates automatically", self.automaticUpdates),
+                    ("Diagnostics…", self.showDiagnostics),
                     ("About Fusion Studio", self.about),
                 ],
             ),
@@ -1288,6 +1330,13 @@ class Studio(QMainWindow):
         elif manual:
             self.msg.setText(result)
 
+    def showDiagnostics(self):
+        if self.diagnostics_dialog is None:
+            from diagnostics_ui import Diagnostics
+            self.diagnostics_dialog = Diagnostics(self)
+        self.diagnostics_dialog.show()
+        self.diagnostics_dialog.raise_()
+
     def settingsHub(self):
         import engine
         dialog = QDialog(self)
@@ -1319,7 +1368,7 @@ class Studio(QMainWindow):
         action("Storage · waveform and beat analysis cache", cache_limit)
         action("Network · check for updates", lambda: self.checkUpdate(manual=True))
         action("Extensions · manage optional tools", lambda: (dialog.accept(), self.showTools()))
-        action("Diagnostics · about this build", self.about)
+        action("Diagnostics · record performance", lambda: (dialog.accept(), self.showDiagnostics()))
         search.textChanged.connect(lambda value: [
             control.setVisible(value.strip().casefold() in label.casefold())
             for label, control in entries
@@ -2170,17 +2219,25 @@ class Studio(QMainWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def finish(self, r):
+        load = self.diagnostic_load
+        self.diagnostic_load = None
         self.busy = False
         self.cancelBtn.hide()
         if self.cancel.is_set():
+            if self.diagnostic is not None:
+                self.diagnostic.count("editor_jobs_cancelled")
             self.msg.setText("Job cancelled")
             return
         if isinstance(r, Exception):
+            if self.diagnostic is not None:
+                self.diagnostic.count("editor_jobs_failed")
             self.msg.setText("Job failed")
             QMessageBox.warning(self, "Processing failed", str(r))
             return
         self.msg.setText("Done")
         self.callback(r)
+        if load and self.diagnostic is load[0]:
+            load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
 
     def showTools(self):
         self.showMedia()
@@ -2556,6 +2613,8 @@ class Studio(QMainWindow):
         if self.player:
             self.posn = self.player.position()
             self.player.close()
+            if self.diagnostic is not None:
+                self.diagnostic.count("playback_stops")
             self.player = None
         if self.beat_preview:
             self.beat_preview.unlink(missing_ok=True)
@@ -2607,6 +2666,8 @@ class Studio(QMainWindow):
             self.output, cs, self.d["master"], self.posn, until, self.looping or loop
         )
         self.timer.start()
+        if self.diagnostic is not None:
+            self.diagnostic.count("playback_starts")
 
     def updateClock(self):
         self.clock.setText(clock(self.posn) + " / " + clock(self.total()))
@@ -2621,7 +2682,19 @@ class Studio(QMainWindow):
                 self.posn = pos
                 self.play()
                 return
-            if not self.player.pump():
+            recorder = self.diagnostic
+            if recorder is None:
+                playing = self.player.pump()
+            else:
+                before = self.player.underruns
+                start = time.perf_counter()
+                playing = self.player.pump()
+                recorder.add("audio_pump_ms", (time.perf_counter()-start)*1000)
+                recorder.count("audio_pumps")
+                recorder.count("audio_underruns", self.player.underruns-before)
+                if self.player.source is not None:
+                    recorder.count("audio_decoder_active_pumps")
+            if not playing:
                 self.stop()
                 if self.looping and len(self.selected()) == 1:
                     self.play()
@@ -2634,6 +2707,8 @@ class Studio(QMainWindow):
             self.meter.setFormat(f"{db} dB")
             old = self.tl.x(self.posn)
             self.posn = self.player.position()
+            if self.diagnostic is not None:
+                self.diagnostic.count("playback_position_updates")
             x = self.tl.x(self.posn)
             if self.follow:
                 self.scroll.ensureVisible(
@@ -2669,11 +2744,15 @@ class Studio(QMainWindow):
                 raise ValueError("Choose a new project name.")
         if str(Path(dest).resolve()) in self.d["files"]:
             raise ValueError("Cannot overwrite source.")
-        save_project(dest, self.d)
+        self.writeProject(dest)
         self.path = dest
         self.dirty = False
         self.recovery.unlink(missing_ok=True)
         self.setWindowTitle("Fusion Studio  •  " + Path(dest).name)
+
+    @diagnostic_time("project_save_ms")
+    def writeProject(self, dest):
+        save_project(dest, self.d)
 
     def new(self):
         if self.ready():
@@ -2687,7 +2766,9 @@ class Studio(QMainWindow):
             if p:
                 self.load(p)
 
+    @diagnostic_time("project_load_ui_ms")
     def load(self, path):
+        load_started = time.perf_counter() if self.diagnostic is not None else None
         d = migrate_project(json.loads(Path(path).read_text())) if path else blank()
         if any(not isinstance(x, str) or not os.path.isabs(x) for x in d["files"]):
             raise ValueError("Expected absolute paths.")
@@ -2720,6 +2801,8 @@ class Studio(QMainWindow):
         )
         self.refresh()
         self.add(d["files"], mode="load")
+        if load_started is not None and self.busy:
+            self.diagnostic_load = self.diagnostic, load_started
 
     def closeEvent(self, e):
         if self.manager.active():
@@ -2730,6 +2813,8 @@ class Studio(QMainWindow):
         if not self.ready():
             e.ignore()
             return
+        if self.diagnostics_dialog:
+            self.diagnostics_dialog.stop()
         self.stop()
         self.recovery.unlink(missing_ok=True)
         if self.output:

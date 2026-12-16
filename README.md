@@ -95,3 +95,23 @@ For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/ch
 Build beats in the optional native step sequencer, chop your own samples, and send the results into the arrangement. [Beat Lab guide](docs/BEAT_LAB.md)
 
 See the [reliability update notes](docs/RELIABILITY.md) for project migration, cache behavior, benchmark results, and rollback.
+
+## Diagnose battery timeline lag
+
+Use **Settings → Diagnostics** or **Help → Diagnostics**. Select a scenario and duration, start a recording, and leave the dialog open or close it while you work. The recording stops at the selected duration or when you choose **Stop recording**. For a useful comparison, record the same drag, scroll, and playback actions at the same zoom and display scaling on battery, on AC power, then again on battery with Eco enabled. Add an idle run for context.
+
+From an installed package, run this command in a terminal while Fusion Studio is open. Python 3 and the normal Debian system interfaces are sufficient.
+
+```sh
+/usr/bin/python3 /usr/share/fusion-studio/scripts/diagnostics.py --duration 60 --scenario 'Battery timeline editing' --output fusion-battery.zip
+```
+
+From the repository, use `python3 scripts/diagnostics.py`. Durations are 30, 60, 120, and 300 seconds. For an individual JSON report instead of a ZIP, use `--format json --output fusion-battery.json`. Without an output path the terminal prints the selected format. Use new output filenames.
+
+```sh
+/usr/bin/python3 /usr/share/fusion-studio/scripts/diagnostics.py --compare fusion-battery.zip fusion-charger.zip fusion-eco.zip
+```
+
+Start in the app for timeline, waveform, drag, scrolling, event-loop, and audio metrics. The terminal records hardware and Fusion Studio process-tree measurements and marks internal app metrics unavailable. The app's **Export diagnostic bundle** saves system and performance JSON, a Markdown summary, and a log of named diagnostic events. **Copy Report for ChatGPT Work** copies only that summary. **Open GitHub Performance Issue** opens a prefilled draft for review in your browser. Optional free-text notes stay in the diagnostic window so arbitrary private text cannot leak into exports.
+
+The sampler reads hardware and process counters about once per second on a worker thread. App-only timing hooks run while recording. Timeline FPS means observed paint callbacks during interaction, and input-to-paint latency ends at the start of the paint callback. Neither measures compositor presentation latency. Audio pump timing measures the GUI-side queue work and process-tree CPU includes the decoder. RSS totals can double-count shared pages. Frequency, thermal and battery sensors depend on the kernel and hardware. Direct rendering and acceleration are reported separately when the optional GLX probe can supply them. An unavailable field is shown explicitly. [Interpretation and reproducibility notes](docs/DIAGNOSTICS.md)

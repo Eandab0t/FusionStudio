@@ -17,6 +17,9 @@ SAFE = [
 ]
 
 
+diagnostic = None
+
+
 def uid():
     return uuid.uuid4().hex
 
@@ -223,6 +226,7 @@ def analyze(file, force=False, cancel=None):
     p = str(Path(file).resolve())
     CACHE.mkdir(parents=True, exist_ok=True)
     dest = CACHE / ("analysis-v4-" + fingerprint(p) + ".json")
+    recorder = diagnostic
     if dest.exists() and not force:
         try:
             data = json.loads(dest.read_text())
@@ -233,9 +237,13 @@ def analyze(file, force=False, cancel=None):
                 os.utime(dest, None)
             except OSError:
                 pass
+            if recorder is not None:
+                recorder.count("analysis_cache_hits")
             return data
         except (OSError, ValueError, AttributeError):
             pass
+    if recorder is not None:
+        recorder.count("analysis_cache_misses")
     info = json.loads(
         sp.check_output(
             ["ffprobe", "-v", "error", *SAFE, "-show_format", "-of", "json", p]
