@@ -339,8 +339,8 @@ def end(c):
     return c["start"] + duration(c)
 
 
-def envelope(clip):
-    points = clip.get("gain_points", [])
+def envelope(clip, key="gain_points"):
+    points = clip.get(key, [])
     if len(points) > 32:
         raise ValueError("Use at most 32 gain keyframes.")
     points = [(number(x, 0, 1), number(y, 0, 1)) for x, y in points]
@@ -378,11 +378,12 @@ def split(c, t):
     b = copy.deepcopy(c)
     n = (t - c["start"]) * c["speed"]
     b.update(id=uid(), start=t, length=c["length"] - n)
-    points = envelope(c)
-    if points:
-        c["gain_points"], b["gain_points"] = partition_envelope(
-            points, n / c["length"], c.get("gain_mode") == "Hold"
-        )
+    for key in ("gain_points", "tone_points"):
+        points = envelope(c, key)
+        if points:
+            c[key], b[key] = partition_envelope(
+                points, n / c["length"], key == "gain_points" and c.get("gain_mode") == "Hold"
+            )
     if c.get("sample"):
         b["sample_phase"] = (c.get("sample_phase", 0) + n) % c["sample"]
     elif "Reverse" in c["fx"]:
@@ -441,10 +442,23 @@ def number(x, low, high):
     return x
 
 
-def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
+def automation_expression(points, duration, hold=False):
+    expression = str(points[-1][1])
+    for (x, level), (next_x, next_level) in reversed(list(zip(points, points[1:]))):
+        begin, finish = x * duration, next_x * duration
+        if hold:
+            value = str(level)
+        else:
+            value = f"({level}+({next_level-level})*(t-{begin})/{finish-begin})"
+        expression = f"if(lt(t,{begin}),{level},if(lt(t,{finish}),{value},{expression}))"
+    return expression
+
+
+def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline=False):
     args = FF.copy()
     parts = []
     labels = ""
+    inputs = 0
     if rate not in (44100, 48000):
         raise ValueError("Invalid rate")
     for i, c in enumerate(clips):
@@ -457,6 +471,8 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
         sample = number(c.get("sample", 0), 0, 30)
         phase = number(c.get("sample_phase", 0), 0, 30) / speed
         points = envelope(c)
+        tone = envelope(c, "tone_points")
+        edge = min(d/2, number(c.get("declick", 0), 0, .05))
         skip = max(0, seek - start)
         if start + d <= seek or (stop is not None and start >= stop):
             continue
@@ -465,6 +481,8 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
             and not c["fx"]
             and not sample
             and not points
+            and not tone
+            and not edge
             and speed == 1
             and pitch == 1
             and not (c.get("mix_in") or c.get("mix_out"))
@@ -474,7 +492,8 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
             d = size
             start = seek
             skip = 0
-        idx = len(parts)
+        idx = inputs
+        inputs += 1
         args += SAFE + [
             "-ss",
             str(src),
@@ -491,13 +510,14 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
         frames = max(1, round(period * rate))
         if speed != 1 or pitch != 1 or sample:
             if speed != 1 or pitch != 1:
-                chain.append(f"rubberband=tempo={speed}:pitch={pitch}")
+                quality = ":channels=together:pitchq=quality" if offline else ""
+                chain.append(f"rubberband=tempo={speed}:pitch={pitch}{quality}")
             chain.append(f"apad=whole_len={frames}")
         if sample:
             if frames > 30 * rate:
                 raise ValueError("The stretched repeat must be 30 seconds or shorter.")
             phase_frames = round(phase * rate) % frames
-            if not (c["fx"] or points or c.get("mix_in") or c.get("mix_out")):
+            if not (c["fx"] or points or tone or edge or c.get("mix_in") or c.get("mix_out")):
                 skipped_frames = round(skip * rate)
                 phase_frames = (phase_frames + skipped_frames) % frames
                 d -= skip
@@ -512,16 +532,20 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
                 "asetpts=N/SR/TB",
             ]
         if points:
-            expression = str(points[-1][1])
-            for (x, level), (next_x, next_level) in reversed(
-                list(zip(points, points[1:]))
-            ):
-                begin, finish = x * d, next_x * d
-                if c.get("gain_mode") == "Hold":
-                    expression = f"if(lt(t,{finish}),{level},{expression})"
-                else:
-                    expression = f"if(lt(t,{begin}),{level},if(lt(t,{finish}),{level}+({next_level-level})*(t-{begin})/{finish-begin},{expression}))"
+            expression = automation_expression(points, d, c.get("gain_mode") == "Hold")
             chain += ["asetnsamples=n=256:p=0", f"volume='{expression}':eval=frame"]
+        source_label = f"[{idx}:a]"
+        if tone:
+            expression = automation_expression(tone, d)
+            parts.append(source_label + ",".join(chain + ["asetnsamples=n=256:p=0", "asplit=2"])
+                         + f"[dry{i}][wet{i}]")
+            parts.extend([
+                f"[dry{i}]volume='1-({expression})':eval=frame[drymix{i}]",
+                f"[wet{i}]lowpass=f=900:p=2,volume='{expression}':eval=frame[wetmix{i}]",
+                f"[drymix{i}][wetmix{i}]amix=inputs=2:normalize=0[tone{i}]",
+            ])
+            source_label = f"[tone{i}]"
+            chain = []
         chain += [
             FX[k].format(
                 fade=min(d / 2, number(c.get("fade", 1), 0.01, 30)),
@@ -535,13 +559,18 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
             if fade:
                 begin = 0 if side == "in" else d - fade
                 chain.append(f"afade=t={side}:st={begin}:d={fade}:curve=qsin")
+        if edge:
+            if not c.get("mix_in"):
+                chain.append(f"afade=t=in:d={edge}")
+            if not c.get("mix_out"):
+                chain.append(f"afade=t=out:st={d-edge}:d={edge}")
         chain += [
-            f"atrim=start={skip}:end={d}",
+            f"atrim=start_sample={round(skip*rate)}:end_sample={round(d*rate)}",
             "asetpts=PTS-STARTPTS",
             f"volume={number(c['gain'],-80,24)}dB",
             f"adelay={round(max(0,start-seek)*rate)}S:all=1",
         ]
-        parts.append(f"[{idx}:a]" + ",".join(chain) + f"[c{i}]")
+        parts.append(source_label + ",".join(chain) + f"[c{i}]")
         labels += f"[c{i}]"
     if not parts:
         raise ValueError("No audible clips here. Rewind or check mute and solo.")
@@ -554,7 +583,7 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
         args[args.index("-v") + 1] = "info"
     parts.append(
         labels
-        + f"amix=inputs={len(parts)}:normalize=0,volume={number(master,-80,12)}dB,alimiter=limit=0.96:level=0:latency=1{meter}[out]"
+        + f"amix=inputs={inputs}:normalize=0,volume={number(master,-80,12)}dB,alimiter=limit={0.76 if offline else 0.96}:level=0:latency=1{meter}[out]"
     )
     args += ["-filter_complex", ";".join(parts), "-map", "[out]", "-ar", str(rate)]
     if stop is not None:

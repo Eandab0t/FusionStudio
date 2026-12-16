@@ -68,33 +68,39 @@ w.resize(1280, 720)
 w.show()
 a.processEvents()
 data = dict(shown=time.monotonic())
-paths = []
-for i, name in enumerate(["Reference A", "Reference B"]):
-    path = Path.home() / (name + ".wav")
-    t = np.arange(44100 * 24) / 44100
-    pulse = np.exp(-((t - 0.12) % (60 / (120 - i * 20))) * 10)
-    y = (
-        np.sin(2 * np.pi * (440 + 110 * i) * t)
-        * (0.04 + 0.72 * pulse)
-        * (0.7 + 0.25 * np.sin(t * 1.73))
-    )
-    with wave.open(str(path), "wb") as f:
-        f.setparams((1, 2, 44100, 0, "NONE", ""))
-        f.writeframes((y * 32767).astype("<i2").tobytes())
-    paths.append(str(path))
-w.add(paths)
-while w.busy:
-    QTest.qWait(10)
-cs = w.d["clips"]
-assert len(cs) == 2
-cs[1]["start"] = 6
-w.sel = {cs[0]["id"]}
-w.backing()
-w.sel = {cs[1]["id"]}
-w.refresh()
+project = os.environ.get("FUSION_BENCH_PROJECT")
+if project:
+    w.load(project)
+    while w.busy:
+        QTest.qWait(10)
+else:
+    paths = []
+    for i, name in enumerate(["Reference A", "Reference B"]):
+        path = Path.home() / (name + ".wav")
+        t = np.arange(44100 * 24) / 44100
+        pulse = np.exp(-((t - 0.12) % (60 / (120 - i * 20))) * 10)
+        y = (
+            np.sin(2 * np.pi * (440 + 110 * i) * t)
+            * (0.04 + 0.72 * pulse)
+            * (0.7 + 0.25 * np.sin(t * 1.73))
+        )
+        with wave.open(str(path), "wb") as f:
+            f.setparams((1, 2, 44100, 0, "NONE", ""))
+            f.writeframes((y * 32767).astype("<i2").tobytes())
+        paths.append(str(path))
+    w.add(paths)
+    while w.busy:
+        QTest.qWait(10)
+    cs = w.d["clips"]
+    assert len(cs) == 2
+    cs[1]["start"] = 6
+    w.sel = {cs[0]["id"]}
+    w.backing()
+    w.sel = {cs[1]["id"]}
+    w.refresh()
 if os.environ.get("FUSION_ECO"):
     w.ecoToggle.click()
-w.seek(8)
+w.seek(float(os.environ.get("FUSION_BENCH_START", "8")))
 QTest.qWait(100)
 for width, height in [(1366, 768), (1280, 720)]:
     w.resize(width, height)
@@ -122,14 +128,15 @@ for offset in (7, 12, 9, 10, 8):
     QTest.qWait(320)
 data["seek_handler_ms"] = round(statistics.median(times), 2)
 w.stop()
-w.d["clips"] = [clip(w.media[paths[i % 2]], i % 2, i * 24) for i in range(150)]
-w.refresh()
-assert w.total() == 3600
-w.seek(3580)
-w.play()
-QTest.qWait(600)
-assert w.player
-w.stop()
+if not project:
+    w.d["clips"] = [clip(w.media[paths[i % 2]], i % 2, i * 24) for i in range(150)]
+    w.refresh()
+    assert w.total() == 3600
+    w.seek(3580)
+    w.play()
+    QTest.qWait(600)
+    assert w.player
+    w.stop()
 w.dirty = False
 w.close()
 (out / "phases.json").write_text(json.dumps(data))

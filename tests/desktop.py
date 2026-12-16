@@ -1,4 +1,4 @@
-import tempfile, os, time, resource
+import errno, tempfile, os, time, resource
 
 home = tempfile.TemporaryDirectory()
 os.environ.update(HOME=home.name, SDL_AUDIODRIVER="dummy", QT_QPA_PLATFORM="offscreen")
@@ -101,13 +101,23 @@ w.seek(0.25)
 QTest.qWait(400)
 assert w.player, w.msg.text()
 w.stop()
-w.dialog = lambda *a: ["wav", "44100", "320", "24", 0, 2]
-with patch.object(
-    QFileDialog, "getSaveFileName", return_value=(str(root / "export.wav"), "")
-):
-    w.export()
-    wait()
-assert abs(analyze(root / "export.wav")["duration"] - 2) < 0.01
+export_button = next(
+    button for button in w.findChildren(QPushButton) if button.text() == "Export…"
+)
+w.dialog = lambda *a: ["wav", "44100", "320", "24", 2, 1]
+with patch.object(QFileDialog, "getSaveFileName") as save_as:
+    export_button.click()
+    save_as.assert_not_called()
+assert errors.pop() == "Set the end time after the start time."
+for ext in ("wav", "mp3", "flac"):
+    w.dialog = lambda *a: [ext, "44100", "320", "24", 0, 2]
+    with patch.object(
+        QFileDialog, "getSaveFileName", return_value=(str(root / "export"), "")
+    ), patch.object(jobs.os, "link", side_effect=OSError(errno.EOPNOTSUPP, "No hard links")):
+        export_button.click()
+        wait()
+    exported = root / f"export.{ext}"
+    assert abs(analyze(exported)["duration"] - 2) < 0.06
 Path(paths[0]).unlink()
 w.load(str(root / "check.fusion"))
 try:

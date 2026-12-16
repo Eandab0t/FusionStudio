@@ -769,6 +769,11 @@ class Studio(QMainWindow):
         self.libraryToggle.setCheckable(True)
         self.libraryToggle.setChecked(True)
         bar.addWidget(self.libraryToggle)
+        self.inspectorToggle = QPushButton("Inspector")
+        self.inspectorToggle.setCheckable(True)
+        self.inspectorToggle.setChecked(True)
+        self.inspectorToggle.setToolTip("Show or hide the clip inspector")
+        bar.addWidget(self.inspectorToggle)
         for text, fn in [
             ("Import", self.pick),
             ("Download", self.showMedia),
@@ -872,7 +877,8 @@ class Studio(QMainWindow):
             -60, 12, -3, lambda x: self.edit(lambda: self.d.update(master=x)), 1
         )
         self.clock = QLabel()
-        self.clock.setMinimumWidth(136)
+        self.clock.setObjectName("rackClock")
+        self.clock.setWordWrap(True)
         self.snap = QComboBox()
         for s, n in [("Free", 0), ("¼ beat", .25), ("Beat", 1), ("Bar", 4),
                      ("½ beat", .5), ("⅛ beat", .125), ("1/16 beat", .0625),
@@ -887,7 +893,7 @@ class Studio(QMainWindow):
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.tl)
         self.meter = QProgressBar()
-        self.meter.setFixedWidth(102)
+        self.meter.setMinimumWidth(102)
         self.meter.setRange(0, 60)
         self.meter.setValue(0)
         self.meter.setFormat("−∞ dB")
@@ -898,40 +904,50 @@ class Studio(QMainWindow):
             self.scroll.verticalScrollBar(),
         ):
             scrollBar.valueChanged.connect(lambda _: self.tl.update())
-        stage.addWidget(
-            row(
-                tools(
-                    [
-                        ("|◀", lambda: self.seek(0)),
-                        ("−5s", lambda: self.seek(max(0, self.posn - 5))),
-                        ("▶ Play / Pause", self.play),
-                        ("Stop", self.stop),
-                        ("+5s", lambda: self.seek(self.posn + 5)),
-                    ]
-                ),
-                self.clock,
-                self.meter,
-                "BPM",
-                self.bpm,
-                "dB",
-                self.master,
-                "Snap",
-                self.snap,
-                self.loop,
-                self.follow,
-                button("−", lambda: self.zoom(0.7)),
-                button("+", lambda: self.zoom(1.4)),
-                button("Height", self.heightToggle),
-            )
-        )
+        rack = QHBoxLayout()
+        rack.setSpacing(6)
+        stage.addLayout(rack, 1)
+        transport = QWidget()
+        transport.setObjectName("transportRack")
+        controls = QVBoxLayout(transport)
+        controls.setContentsMargins(8, 8, 8, 8)
+        controls.setSpacing(6)
+        heading = QLabel("Transport")
+        heading.setObjectName("rackHeading")
+        controls.addWidget(heading)
+        controls.addWidget(self.clock)
+        play = button("Play / Pause", self.play)
+        play.setObjectName("hot")
+        controls.addWidget(row(play, button("Stop", self.stop)))
+        controls.addWidget(row(
+            button("|◀", lambda: self.seek(0), "Go to project start"),
+            button("−5s", lambda: self.seek(max(0, self.posn - 5)), "Seek back five seconds"),
+            button("+5s", lambda: self.seek(self.posn + 5), "Seek forward five seconds"),
+        ))
+        controls.addWidget(self.meter)
+        mix = QFormLayout()
+        mix.addRow("BPM", self.bpm)
+        mix.addRow("Master dB", self.master)
+        mix.addRow("Snap", self.snap)
+        controls.addLayout(mix)
+        controls.addWidget(self.loop)
+        controls.addWidget(self.follow)
+        controls.addWidget(row(
+            button("−", lambda: self.zoom(0.7), "Zoom out"),
+            button("+", lambda: self.zoom(1.4), "Zoom in"),
+            button("Height", self.heightToggle, "Change lane height"),
+        ))
+        controls.addStretch()
+        rack.addWidget(transport)
         body = self.body = QSplitter(Qt.Horizontal)
-        stage.addWidget(body, 1)
+        rack.addWidget(body, 1)
         body.addWidget(self.scroll)
         self.panel = QScrollArea()
         self.panel.setMinimumWidth(334)
         self.panel.setWidgetResizable(True)
         self.panel.setObjectName("inspector")
         body.addWidget(self.panel)
+        self.inspectorToggle.toggled.connect(self.panel.setVisible)
         body.setChildrenCollapsible(False)
         body.setSizes([960, 342])
         body.setStretchFactor(0, 1)
@@ -1204,7 +1220,7 @@ class Studio(QMainWindow):
         library, inspector, height, top, side = layouts[name]
         self.libraryToggle.setChecked(library)
         self.toggleLibrary()
-        self.panel.setVisible(inspector)
+        self.inspectorToggle.setChecked(inspector)
         self.vertical.setSizes([top, max(100, self.height() - top)])
         self.body.setSizes([max(200, self.width() - side), side])
         self.tl.h = height
@@ -1228,7 +1244,7 @@ class Studio(QMainWindow):
         library.toggled.connect(
             lambda on: (self.libraryToggle.setChecked(on), self.toggleLibrary())
         )
-        inspector.toggled.connect(self.panel.setVisible)
+        inspector.toggled.connect(self.inspectorToggle.setChecked)
 
         def apply():
             self.applyLayout(choices.currentText())
@@ -1795,6 +1811,11 @@ class Studio(QMainWindow):
         )
         automation.setMenu(preset)
         add(automation)
+        edge = QCheckBox("De-click clip edges (5 ms)")
+        edge.setChecked(bool(c.get("declick")))
+        edge.clicked.connect(lambda checked: self.edit(lambda: c.update(declick=.005 if checked else 0)))
+        add(edge)
+        add(button("Filter automation…", self.tonePoints))
 
         def put(**kw):
             self.edit(lambda: c.update(kw))
@@ -1926,6 +1947,17 @@ class Studio(QMainWindow):
                 c["sample"] = min(30, 30 * c["speed"], c["length"])
 
         self.edit(change)
+
+    def tonePoints(self):
+        selected = self.one()
+        old = selected.get("tone_points", [])
+        text = ", ".join(f"{x*100:g}:{y*100:g}" for x, y in old)
+        value, ok = QInputDialog.getText(self, "Low-pass automation",
+            "Enter clip % : low-pass mix %, separated by commas. Blank clears.", text=text)
+        if ok:
+            points = [tuple(float(v)/100 for v in pair.split(":")) for pair in value.split(",") if pair.strip()]
+            envelope({"tone_points": points}, "tone_points")
+            self.edit(lambda: selected.update(tone_points=points))
 
     def gainAtCursor(self):
         c = self.one()
@@ -2565,7 +2597,7 @@ class Studio(QMainWindow):
         total = max(map(end, clips), default=0)
         if not total:
             raise ValueError("Add an audible clip first.")
-        args = graph(clips, self.d["master"], stop=total, measure=True)
+        args = graph(clips, self.d["master"], stop=total, measure=True, offline=True)
 
         def complete(levels):
             loudness, peak = levels
@@ -2620,6 +2652,14 @@ class Studio(QMainWindow):
         if not r:
             return
         ext, hz, k, b, a, z = r
+        if round(z - a, 3) < 0.001:
+            QMessageBox.warning(self, "Export", "Set the end time after the start time.")
+            return
+        try:
+            args = graph(cs, self.d["master"], a, z, int(hz), offline=True)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Export", str(exc))
+            return
         dest = QFileDialog.getSaveFileName(
             self, "Export to a new file", "mix." + ext, "Audio (*." + ext + ")"
         )[0]
@@ -2627,7 +2667,6 @@ class Studio(QMainWindow):
             return
         if not dest.lower().endswith("." + ext):
             dest += "." + ext
-        args = graph(cs, self.d["master"], a, z, int(hz))
         opts = {
             "mp3": ["-c:a", "libmp3lame", "-b:a", k + "k"],
             "wav": ["-c:a", "pcm_s" + b + "le"],
@@ -2706,7 +2745,7 @@ class Studio(QMainWindow):
             self.diagnostic.count("playback_starts")
 
     def updateClock(self):
-        self.clock.setText(clock(self.posn) + " / " + clock(self.total()))
+        self.clock.setText(clock(self.posn) + "\n/ " + clock(self.total()))
 
     def tick(self):
         if not self.player:
@@ -2806,6 +2845,20 @@ class Studio(QMainWindow):
     def load(self, path):
         load_started = time.perf_counter() if self.diagnostic is not None else None
         d = migrate_project(json.loads(Path(path).read_text())) if path else blank()
+        if path and d.pop("portable_media", False):
+            folder = Path(path).resolve().parent
+            resolved = {}
+            for filename in d["files"]:
+                relative = Path(filename)
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise ValueError("Portable media paths must stay inside the project folder.")
+                target = (folder / relative).resolve()
+                if not target.is_relative_to(folder):
+                    raise ValueError("Portable media path is outside the project folder.")
+                resolved[filename] = str(target)
+            d["files"] = list(resolved.values())
+            for clip_data in d["clips"]:
+                clip_data["path"] = resolved[clip_data["path"]]
         if any(not isinstance(x, str) or not os.path.isabs(x) for x in d["files"]):
             raise ValueError("Expected absolute paths.")
         if len(d["lanes"]) != 16:
@@ -2881,12 +2934,16 @@ def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
     QMenuBar,QToolBar,QMenu,#inspector QWidget,QHeaderView::section{background:#1D2027}
     QMenuBar::item:selected,QMenu::item:selected{background:#49405F}
     QToolBar{spacing:5px;padding:5px;border:none}
+    #transportRack,#transportRack QLabel{background:#1D2027}
+    QLabel#rackHeading{font-weight:bold;color:#E4E5EC}
+    QLabel#rackClock{font-family:DejaVu Sans Mono;font-weight:bold;color:#E4E5EC}
     QLabel#brand{color:#A38BFF;font-weight:bold;background:#1D2027}
     QPushButton,QComboBox,QLineEdit,QDoubleSpinBox,QHeaderView::section,#inspector QPushButton,#inspector QDoubleSpinBox{background:#292D36;border:1px solid #393E4A;border-radius:2px;padding:5px}
     QPushButton:hover,QPushButton:focus,#inspector QPushButton:hover{border-color:#A38BFF}
     QPushButton:checked,QPushButton#hot,#inspector QPushButton:checked{background:#A38BFF;color:#101115}
     QCheckBox,QRadioButton{spacing:6px}
-    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#171920}
+    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#292D36}
+    QCheckBox::indicator:hover,QRadioButton::indicator:hover{border-color:#A38BFF}
     QCheckBox::indicator:checked,QRadioButton::indicator:checked{background:#48C3B2;border:3px solid #313748;width:10px;height:10px}
     QCheckBox::indicator:disabled,QRadioButton::indicator:disabled{background:#31343E;border-color:#535763}
     QCheckBox:focus,QRadioButton:focus{color:#A38BFF}

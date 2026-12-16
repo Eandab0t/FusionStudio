@@ -105,6 +105,28 @@ class Audio(unittest.TestCase):
             )
             self.assertAlmostEqual(analyze(p)["duration"], 12, delta=0.04)
 
+    def test_production_edge_and_filter_automation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tone.wav"
+            rate = 44100
+            ticks = np.arange(rate) / rate
+            signal = .24 * np.cos(2*np.pi*6000*ticks)
+            with wave.open(str(path), "wb") as sound:
+                sound.setparams((1, 2, rate, 0, "NONE", ""))
+                sound.writeframes((signal*32767).astype("<i2").tobytes())
+            media = analyze(path)
+            item = clip(media, 0)
+            item.update(declick=.005, tone_points=[[0, 0], [.48, 0], [.61, 1], [1, 1]])
+            following = clip(media, 1, 1)
+            command = graph([item, following], stop=2, offline=True)
+            raw = sp.check_output(command + ["-f", "f32le", "-"])
+            pcm = np.frombuffer(raw, "<f4").reshape(-1, 2)
+            self.assertEqual(len(pcm), 2*rate)
+            self.assertLess(abs(pcm[0, 0]), 1e-6)
+            self.assertGreater(np.std(pcm[5000:15000, 0]), .1)
+            self.assertLess(np.std(pcm[30000:41000, 0]), .02)
+            self.assertGreater(np.std(pcm[45000:55000, 0]), .1)
+
 
 if __name__ == "__main__":
     unittest.main()

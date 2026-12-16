@@ -1,3 +1,4 @@
+import errno, shutil
 import os, subprocess as sp, tempfile, threading
 from pathlib import Path
 from engine import CACHE, fingerprint, uid
@@ -70,7 +71,22 @@ def export(path, args, options, total, cancel, report):
         temp = Path(d) / ("render" + path.suffix)
         run(args + ["-progress", "pipe:1", *options, str(temp)], cancel, report, total)
         if not cancel.is_set():
-            os.link(temp, path)
+            try:
+                os.link(temp, path)
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise
+                # Some removable and network filesystems do not support hard links.
+                with temp.open("rb") as source:
+                    destination = path.open("xb")
+                    try:
+                        with destination:
+                            shutil.copyfileobj(source, destination)
+                        if cancel.is_set():
+                            path.unlink()
+                    except BaseException:
+                        path.unlink(missing_ok=True)
+                        raise
     return []
 
 

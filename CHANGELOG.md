@@ -6,6 +6,11 @@
 
 # Unreleased changes
 
+- Add the Beta 5 rack layout with transport, timeline and a collapsible inspector.
+- Fix export to filesystems without hard links and validate export ranges.
+- Add optional clip edge de-clicking, filter automation, portable project loading and a reproducible production benchmark.
+- Improve checkbox contrast and offer an issue draft for media failures.
+
 - Searchable shortcuts and command palette, saved workspace layouts, accessible clip selection, and appearance preferences.
 - Persistent clip and lane colors, numerical gain editing, and Hold interpolation.
 - Reduced zoomed-out grid rendering and added an original SVG icon with 16 and 32 px launcher variants.
