@@ -769,6 +769,11 @@ class Studio(QMainWindow):
         self.libraryToggle.setCheckable(True)
         self.libraryToggle.setChecked(True)
         bar.addWidget(self.libraryToggle)
+        self.inspectorToggle = QPushButton("Inspector")
+        self.inspectorToggle.setCheckable(True)
+        self.inspectorToggle.setChecked(True)
+        self.inspectorToggle.setToolTip("Show or hide the clip inspector")
+        bar.addWidget(self.inspectorToggle)
         for text, fn in [
             ("Import", self.pick),
             ("Download", self.showMedia),
@@ -872,7 +877,8 @@ class Studio(QMainWindow):
             -60, 12, -3, lambda x: self.edit(lambda: self.d.update(master=x)), 1
         )
         self.clock = QLabel()
-        self.clock.setMinimumWidth(136)
+        self.clock.setObjectName("rackClock")
+        self.clock.setWordWrap(True)
         self.snap = QComboBox()
         for s, n in [("Free", 0), ("¼ beat", .25), ("Beat", 1), ("Bar", 4),
                      ("½ beat", .5), ("⅛ beat", .125), ("1/16 beat", .0625),
@@ -887,7 +893,7 @@ class Studio(QMainWindow):
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.tl)
         self.meter = QProgressBar()
-        self.meter.setFixedWidth(102)
+        self.meter.setMinimumWidth(102)
         self.meter.setRange(0, 60)
         self.meter.setValue(0)
         self.meter.setFormat("−∞ dB")
@@ -898,40 +904,50 @@ class Studio(QMainWindow):
             self.scroll.verticalScrollBar(),
         ):
             scrollBar.valueChanged.connect(lambda _: self.tl.update())
-        stage.addWidget(
-            row(
-                tools(
-                    [
-                        ("|◀", lambda: self.seek(0)),
-                        ("−5s", lambda: self.seek(max(0, self.posn - 5))),
-                        ("▶ Play / Pause", self.play),
-                        ("Stop", self.stop),
-                        ("+5s", lambda: self.seek(self.posn + 5)),
-                    ]
-                ),
-                self.clock,
-                self.meter,
-                "BPM",
-                self.bpm,
-                "dB",
-                self.master,
-                "Snap",
-                self.snap,
-                self.loop,
-                self.follow,
-                button("−", lambda: self.zoom(0.7)),
-                button("+", lambda: self.zoom(1.4)),
-                button("Height", self.heightToggle),
-            )
-        )
+        rack = QHBoxLayout()
+        rack.setSpacing(6)
+        stage.addLayout(rack, 1)
+        transport = QWidget()
+        transport.setObjectName("transportRack")
+        controls = QVBoxLayout(transport)
+        controls.setContentsMargins(8, 8, 8, 8)
+        controls.setSpacing(6)
+        heading = QLabel("Transport")
+        heading.setObjectName("rackHeading")
+        controls.addWidget(heading)
+        controls.addWidget(self.clock)
+        play = button("Play / Pause", self.play)
+        play.setObjectName("hot")
+        controls.addWidget(row(play, button("Stop", self.stop)))
+        controls.addWidget(row(
+            button("|◀", lambda: self.seek(0), "Go to project start"),
+            button("−5s", lambda: self.seek(max(0, self.posn - 5)), "Seek back five seconds"),
+            button("+5s", lambda: self.seek(self.posn + 5), "Seek forward five seconds"),
+        ))
+        controls.addWidget(self.meter)
+        mix = QFormLayout()
+        mix.addRow("BPM", self.bpm)
+        mix.addRow("Master dB", self.master)
+        mix.addRow("Snap", self.snap)
+        controls.addLayout(mix)
+        controls.addWidget(self.loop)
+        controls.addWidget(self.follow)
+        controls.addWidget(row(
+            button("−", lambda: self.zoom(0.7), "Zoom out"),
+            button("+", lambda: self.zoom(1.4), "Zoom in"),
+            button("Height", self.heightToggle, "Change lane height"),
+        ))
+        controls.addStretch()
+        rack.addWidget(transport)
         body = self.body = QSplitter(Qt.Horizontal)
-        stage.addWidget(body, 1)
+        rack.addWidget(body, 1)
         body.addWidget(self.scroll)
         self.panel = QScrollArea()
         self.panel.setMinimumWidth(334)
         self.panel.setWidgetResizable(True)
         self.panel.setObjectName("inspector")
         body.addWidget(self.panel)
+        self.inspectorToggle.toggled.connect(self.panel.setVisible)
         body.setChildrenCollapsible(False)
         body.setSizes([960, 342])
         body.setStretchFactor(0, 1)
@@ -1204,7 +1220,7 @@ class Studio(QMainWindow):
         library, inspector, height, top, side = layouts[name]
         self.libraryToggle.setChecked(library)
         self.toggleLibrary()
-        self.panel.setVisible(inspector)
+        self.inspectorToggle.setChecked(inspector)
         self.vertical.setSizes([top, max(100, self.height() - top)])
         self.body.setSizes([max(200, self.width() - side), side])
         self.tl.h = height
@@ -1228,7 +1244,7 @@ class Studio(QMainWindow):
         library.toggled.connect(
             lambda on: (self.libraryToggle.setChecked(on), self.toggleLibrary())
         )
-        inspector.toggled.connect(self.panel.setVisible)
+        inspector.toggled.connect(self.inspectorToggle.setChecked)
 
         def apply():
             self.applyLayout(choices.currentText())
@@ -2706,7 +2722,7 @@ class Studio(QMainWindow):
             self.diagnostic.count("playback_starts")
 
     def updateClock(self):
-        self.clock.setText(clock(self.posn) + " / " + clock(self.total()))
+        self.clock.setText(clock(self.posn) + "\n/ " + clock(self.total()))
 
     def tick(self):
         if not self.player:
@@ -2881,6 +2897,9 @@ def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
     QMenuBar,QToolBar,QMenu,#inspector QWidget,QHeaderView::section{background:#1D2027}
     QMenuBar::item:selected,QMenu::item:selected{background:#49405F}
     QToolBar{spacing:5px;padding:5px;border:none}
+    #transportRack,#transportRack QLabel{background:#1D2027}
+    QLabel#rackHeading{font-weight:bold;color:#E4E5EC}
+    QLabel#rackClock{font-family:DejaVu Sans Mono;font-weight:bold;color:#E4E5EC}
     QLabel#brand{color:#A38BFF;font-weight:bold;background:#1D2027}
     QPushButton,QComboBox,QLineEdit,QDoubleSpinBox,QHeaderView::section,#inspector QPushButton,#inspector QDoubleSpinBox{background:#292D36;border:1px solid #393E4A;border-radius:2px;padding:5px}
     QPushButton:hover,QPushButton:focus,#inspector QPushButton:hover{border-color:#A38BFF}
