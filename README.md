@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha3_amd64.deb` from its download folder.
+If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha4_amd64.deb` from its download folder.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -100,6 +100,7 @@ See the [reliability update notes](docs/RELIABILITY.md) for project migration, c
 
 Use **Settings → Diagnostics** or **Help → Diagnostics**. Select a scenario and duration, start a recording, and leave the dialog open or close it while you work. The recording stops at the selected duration or when you choose **Stop recording**. For a useful comparison, record the same drag, scroll, and playback actions at the same zoom and display scaling on battery, on AC power, then again on battery with Eco enabled. Add an idle run for context.
 
+See [Alpha 4 performance](docs/ALPHA4_PERFORMANCE.md) for the matched battery and charger protocol.
 From an installed package, run this command in a terminal while Fusion Studio is open. Python 3 and the normal Debian system interfaces are sufficient.
 
 ```sh

@@ -85,10 +85,11 @@ def windows(cs, start, stop):
 
 
 class Playback:
-    def __init__(self, output, clips, master, start, stop=None, loop=False):
+    def __init__(self, output, clips, master, start, stop=None, loop=False, decoder_threads=None):
         self.out = output
         self.start = start
         self.master = master
+        self.decoder_threads = decoder_threads
         self.parts = windows(clips, start, stop)
         self.sent = 0
         self.underruns = 0
@@ -109,7 +110,7 @@ class Playback:
             self.eof = not self.repeating
             return
         clips, start, stop = part
-        cmd = graph(clips, self.master, start, stop) + ["-f", "s16le", "-"]
+        cmd = graph(clips, self.master, start, stop, decoder_threads=self.decoder_threads) + ["-f", "s16le", "-"]
         self.log = tempfile.TemporaryFile()
         self.source = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=self.log, bufsize=0

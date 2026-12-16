@@ -3,6 +3,7 @@
 import json, hashlib, os, subprocess as sp, tempfile, uuid, math
 from pathlib import Path
 from functools import lru_cache
+from threading import Lock
 import numpy as np
 
 CACHE = Path.home() / ".cache/fusion-studio"
@@ -18,6 +19,8 @@ SAFE = [
 
 
 diagnostic = None
+limit_analysis = False
+analysis_slot = Lock()
 
 
 def uid():
@@ -223,6 +226,20 @@ def automix(tracks, bpm, beats, optimize=True, start=0, lanes=(0, 1)):
 
 
 def analyze(file, force=False, cancel=None):
+    if not limit_analysis:
+        return _analyze(file, force, cancel)
+    while not analysis_slot.acquire(timeout=.1):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Analysis cancelled")
+    try:
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("Analysis cancelled")
+        return _analyze(file, force, cancel)
+    finally:
+        analysis_slot.release()
+
+
+def _analyze(file, force=False, cancel=None):
     p = str(Path(file).resolve())
     CACHE.mkdir(parents=True, exist_ok=True)
     dest = CACHE / ("analysis-v4-" + fingerprint(p) + ".json")
@@ -441,7 +458,7 @@ def number(x, low, high):
     return x
 
 
-def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
+def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, decoder_threads=None):
     args = FF.copy()
     parts = []
     labels = ""
@@ -475,7 +492,10 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False):
             start = seek
             skip = 0
         idx = len(parts)
-        args += SAFE + [
+        args += SAFE
+        if decoder_threads is not None:
+            args += ["-threads", str(decoder_threads)]
+        args += [
             "-ss",
             str(src),
             "-t",

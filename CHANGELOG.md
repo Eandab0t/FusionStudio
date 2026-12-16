@@ -1,3 +1,9 @@
+# 0.1.0-alpha4 candidate
+
+- Add aligned worker and UI diagnostics, power measurements where available, and timeline p99.
+- Cap Eco preview decoder threads and allow opt-in automatic battery Eco.
+- Document matched test procedures and workspace benchmarks in docs/ALPHA4_PERFORMANCE.md.
+
 # 0.1.0-alpha3
 
 - Cache rasterized waveform tiles and limit timeline drawing to damaged regions.

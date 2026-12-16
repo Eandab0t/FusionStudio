@@ -23,7 +23,7 @@ SCENARIOS = (
     "Battery idle", "Battery timeline editing", "Battery playback",
     "Charger timeline editing", "Charger playback", "Battery Eco mode", "Custom test",
 )
-VERSION = "0.1.0~alpha3"
+VERSION = "0.1.0~alpha4"
 
 
 def read(path):
@@ -123,7 +123,7 @@ def power():
         batteries.append(dict(charge_pct=number(supply / "capacity"),
                               status=allowed(read(supply / "status"),
                                              r"Charging|Discharging|Full|Not charging|Unknown"),
-                              health_pct=health, watts=round(abs(watts) / 1e6, 2) if watts is not None else None))
+                              health_pct=health, energy_wh=(energy/1e6 if (energy := number(supply / "energy_now")) is not None else None), watts=round(abs(watts) / 1e6, 2) if watts is not None else None))
     ac = any(chargers) if chargers else None
     if ac is None:
         if any(b["status"] == "Discharging" for b in batteries):
@@ -131,6 +131,63 @@ def power():
         elif any(b["status"] == "Charging" for b in batteries):
             ac = True
     return dict(ac_online=ac, batteries=batteries)
+
+
+def package_energy():
+    counters = {}
+    for path in (SYS / "class/powercap").glob("intel-rapl:*"):
+        if ":" in path.name.removeprefix("intel-rapl:") or not (read(path / "name") or "").startswith("package-"):
+            continue
+        energy = number(path / "energy_uj")
+        if energy is not None:
+            counters[path.name] = energy, number(path / "max_energy_range_uj")
+    return counters
+
+
+def energy_delta(previous, current):
+    if not previous or previous.keys() != current.keys():
+        return None
+    total = 0
+    for name, (value, span) in current.items():
+        change = value - previous[name][0]
+        if change < 0:
+            if not span or previous[name][1] != span:
+                return None
+            change += span
+        if change < 0:
+            return None
+        total += change
+    return round(total / 1e6, 6)
+
+
+def energy_summary(rows):
+    battery_wh = 0.
+    battery_s = 0.
+    battery_values = []
+    for left, right in zip(rows, rows[1:]):
+        dt = right["elapsed_s"] - left["elapsed_s"]
+        if not 0 < dt <= 5:
+            continue
+        endpoints = []
+        for row in (left, right):
+            power_row = row["power"]
+            batteries = power_row["batteries"]
+            if power_row["ac_online"] is not False or not batteries or any(
+                b["status"] != "Discharging" or b["watts"] is None for b in batteries
+            ):
+                break
+            endpoints.append(sum(b["watts"] for b in batteries))
+        if len(endpoints) == 2 and len(left["power"]["batteries"]) == len(right["power"]["batteries"]):
+            watts = sum(endpoints)/2
+            battery_wh += watts*dt/3600
+            battery_s += dt
+            battery_values.append(watts)
+    rapl = [r["rapl_package_j"] for r in rows if r.get("rapl_package_j") is not None]
+    return dict(battery_discharge_wh=round(battery_wh, 4) if battery_s else None,
+                battery_coverage_s=round(battery_s, 2) if battery_s else None,
+                battery_mean_w=round(3600*battery_wh/battery_s, 2) if battery_values else None,
+                rapl_package_j=round(sum(rapl), 3) if rapl else None,
+                rapl_intervals=len(rapl))
 
 
 def pressure(kind):
@@ -257,6 +314,8 @@ class Recorder:
         self.series = defaultdict(lambda: deque(maxlen=20000))
         self.counts = defaultdict(int)
         self.settings = {}
+        self.timeline = defaultdict(dict)
+        self.task_events = deque(maxlen=2000)
         self.counter_lock = threading.Lock()
         self.last_paint = None
         self.last_input = None
@@ -265,18 +324,34 @@ class Recorder:
     def collect(self):
         self.system = system_info()
         previous, processes = {}, {}
+        rapl = {}
         last = time.monotonic()
         while not self.stop.is_set() and last - self.start < self.seconds:
             now = time.monotonic()
             row, previous = system_sample(previous, now - last)
             row["processes"], processes = process_sample(self.pid or find_studio(), processes, now - last)
             row["elapsed_s"] = round(now - self.start, 3)
+            current = package_energy()
+            row["rapl_package_j"] = energy_delta(rapl, current)
+            rapl = current
             self.samples.append(row)
             last = now
             self.stop.wait(min(1, max(0, self.seconds - (now - self.start))))
 
     def add(self, key, value):
         self.series[key].append(value)
+        if key in ("timeline_paint_ms", "event_loop_delay_ms", "scroll_input_to_paint_ms",
+                   "drag_input_to_paint_ms", "audio_pump_ms"):
+            bucket = self.timeline[int(time.monotonic()-self.start)]
+            entry = bucket.setdefault(key, [0, 0., 0.])
+            entry[0] += 1
+            entry[1] += value
+            entry[2] = max(entry[2], value)
+
+    def task(self, kind, state):
+        with self.counter_lock:
+            self.task_events.append(dict(elapsed_s=round(time.monotonic()-self.start, 3),
+                                         kind=kind, state=state))
 
     def count(self, key, amount=1):
         with self.counter_lock:
@@ -290,13 +365,19 @@ class Recorder:
             stats[name] = dict(count=len(values), mean=mean(values),
                                median=round(statistics.median(values), 3),
                                p95=round(values[math.ceil(len(values)*.95)-1], 3),
+                               p99=round(values[math.ceil(len(values)*.99)-1], 3),
                                max=round(values[-1], 3))
         with self.counter_lock:
             counts = dict(self.counts)
+            tasks = list(self.task_events)
         return {"system": self.system, "performance": dict(
             scenario=self.scenario, elapsed_s=round(time.monotonic()-self.start, 2),
             samples=list(self.samples), application=stats, events=counts,
-            settings=self.settings,
+            settings=self.settings, tasks=tasks, energy=energy_summary(self.samples),
+            application_seconds=[dict(second=second, metrics={
+                key: dict(count=count, mean=round(total/count, 3), max=round(peak, 3))
+                for key, (count, total, peak) in metrics.items()
+            }) for second, metrics in sorted(self.timeline.items())],
         )}
 
 
@@ -315,6 +396,10 @@ def overview(report):
                 ram=max(memory, default=None),
                 loop=app.get("event_loop_delay_ms", {}).get("p95"),
                 paint=app.get("timeline_paint_ms", {}).get("p95"),
+                paint_p99=app.get("timeline_paint_ms", {}).get("p99"),
+                watts=perf.get("energy", {}).get("battery_mean_w"),
+                watt_hours=perf.get("energy", {}).get("battery_discharge_wh"),
+                package_j=perf.get("energy", {}).get("rapl_package_j"),
                 fps=perf["settings"].get("interaction_paint_fps"),
                 underruns=perf["events"].get("audio_underruns")
                 if perf["events"].get("audio_pumps") else None)
@@ -342,9 +427,14 @@ def summary(report):
              "| Metric | Measured value |", "|---|---:|"]
     labels = {"power":"Power source", "mhz":"Mean CPU MHz", "temp":"Maximum sensor °C",
               "ram":"Peak app and worker RSS MiB", "loop":"Event-loop delay p95 ms",
-              "paint":"Timeline paint p95 ms", "fps":"Interaction timeline paints per second",
+              "paint":"Timeline paint p95 ms", "paint_p99":"Timeline paint p99 ms",
+              "watts":"Battery discharge W", "watt_hours":"Battery discharge Wh",
+              "package_j":"RAPL package J", "fps":"Interaction timeline paints per second",
               "underruns":"Audio underruns"}
     lines += [f"| {labels[key]} | {shown(value)} |" for key, value in data.items()]
+    lines += [f"| {label.replace('_', ' ')} | {shown(value)} |"
+              for label, value in perf.get("energy", {}).items()
+              if label in {"battery_coverage_s", "rapl_intervals"}]
     lines += [f"| {label.replace('_', ' ')} | {shown(value)} |" for label, value in extra.items()]
     lines += ["", "Unavailable fields have no measurement. Similar workloads help put differences in context."]
     return "\n".join(lines) + "\n"
@@ -368,8 +458,8 @@ def load_report(path):
 
 
 def compare(paths):
-    print("| Scenario | Power | CPU MHz | Temp °C | RSS MiB | UI p95 ms | Paint p95 ms | Interaction FPS | Underruns |")
-    print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    print("| Scenario | Power | CPU MHz | Temp °C | RSS MiB | UI p95 ms | Paint p95 ms | Paint p99 ms | Battery W | Battery Wh | RAPL J | Interaction FPS | Underruns |")
+    print("|---|---" + "|---:"*11 + "|")
     rows = []
     for path in paths:
         report = load_report(path)
@@ -381,7 +471,8 @@ def compare(paths):
     if len(rows) > 1:
         baseline, initial = rows[0]
         labels = dict(mhz="CPU MHz", temp="temperature °C", ram="RSS MiB", loop="UI p95 ms",
-                      paint="paint p95 ms", fps="interaction FPS", underruns="underruns")
+                      paint="paint p95 ms", paint_p99="paint p99 ms", watts="battery W",
+                      fps="interaction FPS", underruns="underruns")
         for scenario, values in rows[1:]:
             deltas = [f"{values[key] - initial[key]:+.2f} {label}" for key, label in labels.items()
                       if isinstance(values[key], (int, float)) and isinstance(initial[key], (int, float))]

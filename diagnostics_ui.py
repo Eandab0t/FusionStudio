@@ -121,6 +121,8 @@ class Diagnostics(QDialog):
             if self.wall_seconds != second:
                 self.wall_seconds = second
                 self.status.setText(f"Recording {second} / {recorder.seconds} seconds")
+                if self.studio.player:
+                    recorder.settings["preview_decoder_threads"] = self.studio.player.decoder_threads or "auto"
                 recorder.add("active_background_workers", self.studio.manager.pool.activeThreadCount() + int(self.studio.busy))
                 timeline = self.studio.tl
                 view = self.studio.scroll.viewport()

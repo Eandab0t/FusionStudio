@@ -999,6 +999,14 @@ class Studio(QMainWindow):
         profile = self.prefs.value("performanceProfile", "")
         if profile:
             self.applyPerformance(profile)
+        self.auto_eco_owned = False
+        self.last_battery_state = None
+        self.power_timer = QTimer(self, interval=15000)
+        self.power_timer.timeout.connect(self.check_battery)
+        self.deferred_analysis = None
+        self.analysis_timer = QTimer(self, interval=350, singleShot=True)
+        self.analysis_timer.timeout.connect(self.run_deferred_analysis)
+        self.configure_auto_eco(self.prefs.value("autoEcoOnBattery", False, type=bool))
         auto = self.menuActions["Check for updates automatically"]
         auto.setCheckable(True)
         auto.setChecked(self.prefs.value("autoUpdates", False, type=bool))
@@ -1401,6 +1409,11 @@ class Studio(QMainWindow):
         action("Workspace layout", self.layoutChooser)
         action("Keyboard shortcuts", self.shortcuts)
         action("Performance profile", self.choosePerformance)
+        automatic = QCheckBox("Enable Eco automatically on battery")
+        automatic.setChecked(self.prefs.value("autoEcoOnBattery", False, type=bool))
+        automatic.toggled.connect(self.configure_auto_eco)
+        entries.append((automatic.text(), automatic))
+        layout.addWidget(automatic)
         action("Storage · waveform and beat analysis cache", cache_limit)
         action("Network · check for updates", lambda: self.checkUpdate(manual=True))
         action("Extensions · manage optional tools", lambda: (dialog.accept(), self.showTools()))
@@ -1601,10 +1614,53 @@ class Studio(QMainWindow):
     def toggleLibrary(self):
         self.libraryPane.setVisible(self.libraryToggle.isChecked())
 
+    def configure_auto_eco(self, enabled):
+        self.prefs.setValue("autoEcoOnBattery", enabled)
+        if enabled:
+            self.last_battery_state = None
+            self.check_battery()
+            self.power_timer.start()
+        else:
+            self.power_timer.stop()
+            self.restore_auto_eco()
+
+    def restore_auto_eco(self):
+        if self.auto_eco_owned:
+            self.auto_eco_owned = False
+            self.ecoToggle.setChecked(False)
+
+    def check_battery(self):
+        from scripts.diagnostics import power
+        plugged = power()["ac_online"]
+        if plugged is None or plugged == self.last_battery_state:
+            return
+        self.last_battery_state = plugged
+        if plugged:
+            self.restore_auto_eco()
+        elif not self.ecoToggle.isChecked():
+            self.auto_eco_owned = True
+            self.ecoToggle.setChecked(True)
+
+    def run_deferred_analysis(self):
+        if self.deferred_analysis is None:
+            return
+        session, paths = self.deferred_analysis
+        if session != self.session:
+            self.deferred_analysis = None
+        elif self.busy or (self.eco and self.player):
+            self.analysis_timer.start()
+        else:
+            self.deferred_analysis = None
+            self.add(paths, mode="refresh")
+
     def setEco(self, on):
         if on == self.eco:
             return
         self.eco = on
+        import engine
+        engine.limit_analysis = on
+        if not on and getattr(self, "auto_eco_owned", False):
+            self.auto_eco_owned = False
         if on:
             self.previousWorkers = self.manager.slots.value()
         self.manager.slots.setValue(1 if on else self.previousWorkers)
@@ -2236,7 +2292,7 @@ class Studio(QMainWindow):
                 )
             )
 
-    def job(self, fn, callback, cancellable=False):
+    def job(self, fn, callback, cancellable=False, kind="editor_job"):
         if self.busy:
             raise ValueError("Finish the current job first.")
         self.busy = True
@@ -2246,10 +2302,16 @@ class Studio(QMainWindow):
         self.msg.setText("Working locally…")
 
         def worker():
+            recorder = self.diagnostic
+            if recorder is not None:
+                recorder.task(kind, "start")
             try:
                 r = fn()
             except Exception as exc:
                 r = exc
+            finally:
+                if recorder is not None:
+                    recorder.task(kind, "end")
             self.done.emit(r)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -2413,7 +2475,7 @@ class Studio(QMainWindow):
                     "Weak pulse. Enter source BPM or tap along, then adjust First beat."
                 )
 
-        self.job(work, complete, True)
+        self.job(work, complete, True, kind="analysis")
 
     def reanalyze(self):
         paths = {i.data(0, Qt.UserRole) for i in self.lib.selectedItems()} or {
@@ -2422,7 +2484,12 @@ class Studio(QMainWindow):
         if paths and self.ask(
             "Replace source BPM, offset and key corrections for these files?"
         ):
-            self.add(list(paths), mode="refresh")
+            if self.eco and self.player:
+                self.deferred_analysis = self.session, list(paths)
+                self.analysis_timer.start()
+                self.msg.setText("Reanalysis queued until playback stops.")
+            else:
+                self.add(list(paths), mode="refresh")
 
     def relink(self):
         it = self.lib.currentItem()
@@ -2453,6 +2520,7 @@ class Studio(QMainWindow):
                 lambda: jobs.separate(c["path"], *r, self.cancel, self.progress.emit),
                 ready,
                 True,
+                kind="stem_separation",
             )
 
     def autoMix(self):
@@ -2639,6 +2707,7 @@ class Studio(QMainWindow):
             ),
             lambda _: self.msg.setText("Exported " + dest),
             True,
+            kind="export",
         )
 
     def stop(self, reset=True):
@@ -2699,7 +2768,8 @@ class Studio(QMainWindow):
         if self.looping:
             until = self.bounds[1]
         self.player = Playback(
-            self.output, cs, self.d["master"], self.posn, until, self.looping or loop
+            self.output, cs, self.d["master"], self.posn, until, self.looping or loop,
+            decoder_threads=2 if self.eco else None,
         )
         self.timer.start()
         if self.diagnostic is not None:

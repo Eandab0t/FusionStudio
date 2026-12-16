@@ -1,3 +1,7 @@
+# Alpha 4 candidate evidence
+
+See [Alpha 4 performance](docs/ALPHA4_PERFORMANCE.md) for measured decoder CPU changes, energy diagnostics and the Surface test protocol.
+
 # Alpha 1 release evidence
 
 Debian 13.7 amd64 workspace, system Python 3, NumPy 2.2.4, Qt 5, FFmpeg 7.1.6. None of these checks ran on the user's laptop. No public repository or release was created. Baseline 1d1aa46, audio 79c84ec, desktop ffd296e. See tag v0.1.0-alpha1 for the release tree.

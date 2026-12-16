@@ -94,6 +94,9 @@ class Worker(QRunnable):
         def report(p, s):
             m.updateJob.emit(k, int(p), s)
 
+        recorder = m.w.diagnostic
+        if recorder is not None:
+            recorder.task(j["type"], "start")
         try:
             backend.check(ev)
             report(0, "Running")
@@ -117,6 +120,9 @@ class Worker(QRunnable):
             m.endJob.emit(k, value)
         except Exception as exc:
             m.endJob.emit(k, exc)
+        finally:
+            if recorder is not None:
+                recorder.task(j["type"], "end")
 
 
 class Manager(QDialog):
