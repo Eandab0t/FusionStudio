@@ -2636,6 +2636,14 @@ class Studio(QMainWindow):
         if not r:
             return
         ext, hz, k, b, a, z = r
+        if round(z - a, 3) < 0.001:
+            QMessageBox.warning(self, "Export", "Set the end time after the start time.")
+            return
+        try:
+            args = graph(cs, self.d["master"], a, z, int(hz))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Export", str(exc))
+            return
         dest = QFileDialog.getSaveFileName(
             self, "Export to a new file", "mix." + ext, "Audio (*." + ext + ")"
         )[0]
@@ -2643,7 +2651,6 @@ class Studio(QMainWindow):
             return
         if not dest.lower().endswith("." + ext):
             dest += "." + ext
-        args = graph(cs, self.d["master"], a, z, int(hz))
         opts = {
             "mp3": ["-c:a", "libmp3lame", "-b:a", k + "k"],
             "wav": ["-c:a", "pcm_s" + b + "le"],
