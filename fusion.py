@@ -2886,7 +2886,8 @@ def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
     QPushButton:hover,QPushButton:focus,#inspector QPushButton:hover{border-color:#A38BFF}
     QPushButton:checked,QPushButton#hot,#inspector QPushButton:checked{background:#A38BFF;color:#101115}
     QCheckBox,QRadioButton{spacing:6px}
-    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#171920}
+    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#292D36}
+    QCheckBox::indicator:hover,QRadioButton::indicator:hover{border-color:#A38BFF}
     QCheckBox::indicator:checked,QRadioButton::indicator:checked{background:#48C3B2;border:3px solid #313748;width:10px;height:10px}
     QCheckBox::indicator:disabled,QRadioButton::indicator:disabled{background:#31343E;border-color:#535763}
     QCheckBox:focus,QRadioButton:focus{color:#A38BFF}

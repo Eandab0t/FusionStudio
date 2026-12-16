@@ -696,6 +696,11 @@ class Manager(QDialog):
         repair = box.addButton("Extensions", QMessageBox.ActionRole)
         copy = box.addButton("Copy diagnostics", QMessageBox.ActionRole)
         save = box.addButton("Save diagnostics…", QMessageBox.ActionRole)
+        # Provider verification, sign-in, and other remedies above are self-serve.
+        # Anything else is worth a report, so offer a pre-filled GitHub issue.
+        self_serve = {"Provider verification required", "Provider sign-in required",
+                      "Rate limited", "Insufficient disk space", "Cancelled"}
+        report = box.addButton("Report issue…", QMessageBox.ActionRole) if title not in self_serve else None
         box.exec_()
         selected = box.clickedButton()
         if selected is retry:
@@ -708,6 +713,13 @@ class Manager(QDialog):
             path = QFileDialog.getSaveFileName(self, "Save diagnostics", "fusion-diagnostics.txt", "Text (*.txt)")[0]
             if path:
                 Path(path).write_text(safe)
+        elif report is not None and selected is report:
+            from urllib.parse import quote
+            body = quote(f"```\n{safe}```\n\nWhat I was doing:\n")
+            QDesktopServices.openUrl(QUrl(
+                "https://github.com/Eandab0t/FusionStudio/issues/new"
+                f"?title={quote(f'Media job failed: {title}')}&body={body}"
+            ))
 
     def retry(self):
         j = self.selected()
