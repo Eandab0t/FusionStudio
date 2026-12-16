@@ -1,3 +1,9 @@
+# 0.1.0-alpha3
+
+- Cache rasterized waveform tiles and limit timeline drawing to damaged regions.
+- Include hardware and timeline diagnostics in the Debian package.
+- Document the native performance investigation and reproducible benchmarks in docs/NATIVE_PERFORMANCE.md.
+
 # Unreleased changes
 
 - Searchable shortcuts and command palette, saved workspace layouts, accessible clip selection, and appearance preferences.
