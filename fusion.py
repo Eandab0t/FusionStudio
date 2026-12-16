@@ -184,7 +184,7 @@ class Timeline(QWidget):
 
     @diagnostic_time("waveform_render_ms", timeline=True)
     def peaks(self, p, m, c, box, r, color):
-        # Cache geometry in 256-pixel tiles. No per-sample paint work on cursor motion.
+        # Cache rasterized 256-pixel tiles. Preserve the device scale and clip color.
         z = self.zoom
         data = m["peaks"]
         rev = "Reverse" in c["fx"]
@@ -203,6 +203,8 @@ class Timeline(QWidget):
             z,
             self.h,
             step,
+            color.rgba(),
+            self.devicePixelRatioF(),
         )
         center = box.center().y() + 9
         first = max(0, r.left() - box.left()) // 256
@@ -213,6 +215,8 @@ class Timeline(QWidget):
                 self.w.diagnostic.count("waveform_cache_hits" if key in self.tiles else "waveform_cache_misses")
             if key not in self.tiles:
                 lines = []
+                left = tile * 256
+                half = (self.h - 32) // 2
                 span = max(1, math.ceil(step * 25 * c["speed"] / z))
                 for dx in range(tile * 256, min(box.width(), (tile + 1) * 256), step):
                     t = dx / z * c["speed"]
@@ -229,21 +233,30 @@ class Timeline(QWidget):
                         max(0, round(peak**0.65 * (self.h - 32) * 0.48)),
                     )
                     if v:
-                        lines.append(QLine(dx, -v, dx, v))
-                if len(self.tiles) >= 128:
+                        lines.append(QLine(dx-left+step, half+step-v, dx-left+step, half+step+v))
+                # Include a pen-width border so adjacent tiles keep their edge pixels.
+                scale = self.devicePixelRatioF()
+                width = min(256, box.width()-left) + step*2
+                pixmap = QPixmap(math.ceil(width*scale), math.ceil((2*half+2*step+1)*scale))
+                pixmap.setDevicePixelRatio(scale)
+                pixmap.fill(Qt.transparent)
+                raster = QPainter(pixmap)
+                raster.setPen(QPen(color, step - 1))
+                if lines:
+                    raster.drawLines(lines)
+                raster.end()
+                budget = max(1, 128 // math.ceil(scale**2))
+                while len(self.tiles) >= budget:
                     self.tiles.pop(next(iter(self.tiles)))
-                self.tiles[key] = lines
-            p.save()
-            p.translate(box.left(), center)
-            p.setPen(QPen(color, step - 1))
-            p.drawLines(self.tiles[key])
-            p.restore()
+                self.tiles[key] = pixmap
+            p.drawPixmap(box.left()+tile*256-step, center-(self.h-32)//2-step, self.tiles[key])
 
     @diagnostic_time("timeline_paint_ms", timeline=True)
     def paintEvent(self, e):
         p = QPainter(self)
         w = self.w
         r = e.rect()
+        dirty = e.region()
         z = self.zoom
         left = w.scroll.horizontalScrollBar().value()
         top = w.scroll.verticalScrollBar().value()
@@ -254,14 +267,25 @@ class Timeline(QWidget):
         last = math.ceil(((r.right() - 142) / z - origin) / beat)
         stride = 4 * max(1, math.ceil(83 / (4 * z * beat)))
         grid_step = 1 if z * beat >= 6 else 4 * max(1, math.ceil(6 / (4 * z * beat)))
-        for i in range(first // grid_step * grid_step, last + 1, grid_step):
-            x = self.x(i * beat + origin)
-            p.setPen(QColor("#414351" if i % 4 == 0 else "#242630"))
-            p.drawLine(x, 42, x, self.height())
+        for part in dirty.rects():
+            if part.bottom() < 42:
+                continue
+            start = math.floor(((part.left()-142)/z-origin)/beat)
+            finish = math.ceil(((part.right()-142)/z-origin)/beat)
+            bars, beats = [], []
+            for i in range(start // grid_step * grid_step, finish+1, grid_step):
+                x = self.x(i*beat+origin)
+                lines = bars if i % 4 == 0 else beats
+                lines.append(QLine(x, max(42, part.top()), x, part.bottom()))
+            for color, lines in (("#414351", bars), ("#242630", beats)):
+                if lines:
+                    p.setPen(QColor(color))
+                    p.drawLines(lines)
+        p.setPen(QColor("#343640"))
         for i in range(16):
-            y = 42 + i * self.h
-            p.setPen(QColor("#343640"))
-            p.drawLine(0, y, self.width(), y)
+            y = 42 + i*self.h
+            if r.top() <= y <= r.bottom():
+                p.drawLine(r.left(), y, r.right(), y)
         if not w.d["clips"]:
             p.setPen(QColor("#aab8ce"))
             p.drawText(
@@ -271,7 +295,7 @@ class Timeline(QWidget):
             )
         for c in w.d["clips"]:
             box = self.rect(c)
-            if not box.intersects(r):
+            if not dirty.intersects(box.adjusted(-1, -1, 1, 1)):
                 continue
             lane = w.d["lanes"][c["lane"]]
             base = project_color(lane.get("color"), colors[c["lane"] % 5])
@@ -300,7 +324,12 @@ class Timeline(QWidget):
                 metrics.elidedText(label, Qt.ElideRight, max(0, box.width() - 12)),
             )
             if m:
-                self.peaks(p, m, c, box, r, color)
+                waveform = dirty.intersected(QRegion(box))
+                for part in waveform.rects():
+                    p.save()
+                    p.setClipRect(part, Qt.IntersectClip)
+                    self.peaks(p, m, c, box, part, color)
+                    p.restore()
             for side in ("in", "out"):
                 width = min(box.width(), int(c.get("mix_" + side, 0) * z))
                 if width:
@@ -327,16 +356,23 @@ class Timeline(QWidget):
             p.setPen(QColor("#D8DCF0"))
             if c["bpm"] and z * 60 / (c["bpm"] * c["speed"]) >= 5:
                 step = 60 / c["bpm"] / c["speed"]
-                t = (
-                    anchor(c)
-                    + math.ceil(
-                        (max(c["start"], (r.left() - 142) / z) - anchor(c)) / step
-                    )
-                    * step
-                )
-                while t < min(end(c), (r.right() - 142) / z):
-                    p.drawLine(self.x(t), box.bottom(), self.x(t), box.bottom() - 6)
-                    t += step
+                bottom = box.bottom()
+                clip_end = end(c)
+                lines = []
+                for part in dirty.intersected(QRegion(box)).rects():
+                    if part.bottom() < bottom-6:
+                        continue
+                    clip_anchor = anchor(c)
+                    t = clip_anchor + math.ceil(
+                        (max(c["start"], (part.left()-142)/z)-clip_anchor)/step
+                    )*step
+                    limit = min(clip_end, (part.right()+1-142)/z)
+                    while t < limit:
+                        x = self.x(t)
+                        lines.append(QLine(x, bottom, x, bottom-6))
+                        t += step
+                if lines:
+                    p.drawLines(lines)
             if w.showGain and c["id"] in w.sel and c.get("gain_points"):
                 points = [self.keyPos(c, point) for point in c["gain_points"]]
                 p.setPen(QPen(QColor("#FFCC79"), 2))
