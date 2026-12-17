@@ -255,8 +255,12 @@ class DragList(QListWidget):
 
 
 class Steps(QTableWidget):
+    def __init__(self, lab):
+        super().__init__(lab)
+        self.lab = lab
+
     def keyPressEvent(self, event):
-        lab = self.window()
+        lab = self.lab
         if event.matches(QKeySequence.Undo):
             lab.restore(lab.history, lab.future)
             return
@@ -280,7 +284,7 @@ class Steps(QTableWidget):
             lab.paste_blocks(offset=True)
             return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.currentIndex().isValid():
-            self.window().toggle_hit(self.currentRow(), self.currentColumn())
+            self.lab.toggle_hit(self.currentRow(), self.currentColumn())
             return
         super().keyPressEvent(event)
 
@@ -294,7 +298,7 @@ class Steps(QTableWidget):
 
     def dropEvent(self, event):
         index = self.indexAt(event.pos())
-        lab = self.window()
+        lab = self.lab
         pad = bytes(event.mimeData().data(PAD_MIME)).decode(errors="replace")
         if index.isValid() and pad.isdecimal() and 0 <= int(pad) < 16 and lab.mode.currentIndex() != 2:
             lab.sampler.place(int(pad), index.column())
@@ -306,8 +310,8 @@ class Steps(QTableWidget):
             event.acceptProposedAction()
             return
         brick = bytes(event.mimeData().data(BRICK_MIME)).decode(errors="replace")
-        if index.isValid() and brick in BRICKS and self.window().mode.currentIndex() == 1:
-            self.window().place_brick(index.row(), index.column(), brick)
+        if index.isValid() and brick in BRICKS and self.lab.mode.currentIndex() == 1:
+            self.lab.place_brick(index.row(), index.column(), brick)
             event.acceptProposedAction()
 
 
@@ -396,7 +400,7 @@ class BeatLab(QDialog):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search sounds")
         self.search.textChanged.connect(self.filter_library)
-        self.table = Steps()
+        self.table = Steps(self)
         self.table.setAcceptDrops(True)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.ExtendedSelection)
@@ -463,7 +467,9 @@ class BeatLab(QDialog):
         if event.type() not in (QEvent.KeyPress, QEvent.KeyRelease) or not self.isActiveWindow():
             return False
         focus = QApplication.focusWidget()
-        if not focus or focus.window() is not self:
+        if not self.isVisible() or not focus or (focus is not self and not self.isAncestorOf(focus)):
+            return False
+        if focus.window() is not self.window():
             return False
         if isinstance(focus, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit)):
             return False

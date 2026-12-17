@@ -7,7 +7,7 @@ from PyQt5.QtGui import *
 from engine import *
 import jobs
 from transport import Playback, Output
-from manager import Manager
+
 
 colors = ["#A38BFF", "#48C3B2", "#F1AD72", "#78BAFA", "#ED8BB8"]
 
@@ -668,7 +668,15 @@ class Studio(QMainWindow):
         self.resize(1350, 820)
         self.setWindowTitle("Fusion Studio  •  Untitled")
         main = QWidget()
-        self.setCentralWidget(main)
+        self.pages = QStackedWidget()
+        self.setCentralWidget(self.pages)
+        self.pages.addWidget(main)
+        self.studioPage = main
+        self.beatPage = None
+        self.beatFrame = None
+        self.settingsPage = None
+        self.libraryWorkspace = False
+        self.defaultIcon = QApplication.instance().windowIcon()
         layout = QVBoxLayout(main)
 
         def tools(items):
@@ -678,7 +686,12 @@ class Studio(QMainWindow):
         self.showGain = self.prefs.value("showGain", True, type=bool)
         self.activeGain = None
         self.session = uid()
-        self.manager = Manager(self)
+        self._manager = None
+        self.prefabsWindow = None
+        self.ui_extensions = {}
+        self.register_ui_extension("Beat Lab", self.showBeatLab, "beatLab")
+        self.register_ui_extension("Local Prefabs", self.showPrefabs, "prefabs")
+        self.register_ui_extension("Download Media", self.showMedia)
         menu = self.menuBar()
         self.menuActions = {}
         self.checkingUpdate = False
@@ -740,7 +753,7 @@ class Studio(QMainWindow):
                     ("Command palette…", self.palette),
                     ("Keyboard shortcuts…", self.shortcuts),
                     ("Workspace layout…", self.layoutChooser),
-                    ("Appearance…", self.appearance),
+                    ("Appearance…", self.appearanceSettings),
                     ("Settings…", self.settingsHub),
                 ],
             ),
@@ -764,7 +777,21 @@ class Studio(QMainWindow):
         bar.setMovable(False)
         brand = QLabel("  FUSION  /  STUDIO    ")
         brand.setObjectName("brand")
+        self.brandIcon = QLabel()
+        self.brandIcon.setPixmap(self.defaultIcon.pixmap(22, 22))
+        bar.addWidget(self.brandIcon)
         bar.addWidget(brand)
+        workspace_menu = QToolButton()
+        workspace_menu.setText("Workspace")
+        workspace_menu.setPopupMode(QToolButton.InstantPopup)
+        workspaces = QMenu(workspace_menu)
+        for label, action in (
+            ("Studio", self.showStudio), ("Library", self.showLibrary),
+            ("Beat Lab", self.showBeatLab),
+        ):
+            workspaces.addAction(label).triggered.connect(action)
+        workspace_menu.setMenu(workspaces)
+        bar.addWidget(workspace_menu)
         self.libraryToggle = button("Library", self.toggleLibrary)
         self.libraryToggle.setCheckable(True)
         self.libraryToggle.setChecked(True)
@@ -865,8 +892,15 @@ class Studio(QMainWindow):
                 QLabel("Drop audio onto a lane   •   Click lane name for mix controls"),
             )
         )
+        self.libraryActions = row(
+            button("Download Media…", self.showMedia),
+            button("Local Prefabs…", self.showPrefabs),
+            button("Back to Studio", self.showStudio),
+        )
+        self.libraryActions.hide()
+        libraryLayout.addWidget(self.libraryActions)
         libraryLayout.addWidget(self.lib)
-        editor = QWidget()
+        editor = self.editor = QWidget()
         self.vertical.addWidget(editor)
         stage = QVBoxLayout(editor)
         stage.setContentsMargins(0, 0, 0, 0)
@@ -1008,7 +1042,6 @@ class Studio(QMainWindow):
         self.redraw = 0
         self.updateClock()
         self.refresh()
-        self.applyAppearance()
         self.applyLayout(self.prefs.value("layout", "Studio"))
         import engine
         engine.ANALYSIS_LIMIT = self.prefs.value("analysisCacheMiB", 2048, type=int)*1024**2
@@ -1051,7 +1084,10 @@ class Studio(QMainWindow):
             (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QKeySequenceEdit),
         )
         for shortcut in self.keys.values():
-            shortcut.setEnabled(focus is not None and focus.window() is self and not editing)
+            shortcut.setEnabled(
+                focus is not None and focus.window() is self and not editing
+                and self.pages.currentWidget() is self.studioPage
+            )
 
     def commandList(self, title, labels):
         dialog = QDialog(self)
@@ -1307,6 +1343,17 @@ class Studio(QMainWindow):
     def applyAppearance(self):
         size = self.prefs.value("font", 9, type=int)
         accent = project_color(self.prefs.value("accent", ""), "#A38BFF").name()
+        icon = self.defaultIcon
+        if filename := self.prefs.value("themeFile", ""):
+            from ui_settings import read_theme
+            try:
+                accent, custom_icon = read_theme(filename)
+                if not custom_icon.isNull():
+                    icon = custom_icon
+            except (OSError, ValueError):
+                pass
+        self.setWindowIcon(icon)
+        self.brandIcon.setPixmap(icon.pixmap(22, 22))
         stylesheet(
             QApplication.instance(),
             max(8, min(14, size)),
@@ -1315,33 +1362,9 @@ class Studio(QMainWindow):
             self.prefs.value("layout", "Studio") == "Touchscreen",
         )
 
-    def appearance(self):
-        values = self.dialog(
-            "Appearance",
-            [
-                (
-                    "Interface font (points)",
-                    (8, 14, self.prefs.value("font", 9, type=int), None, 0),
-                ),
-                ("High contrast", self.prefs.value("contrast", False, type=bool)),
-                ("Accent (#RRGGBB)", self.prefs.value("accent", "#A38BFF")),
-            ],
-        )
-        if values:
-            size, contrast, accent = values
-            if (
-                not QColor(accent).isValid()
-                or len(accent) != 7
-                or not accent.startswith("#")
-            ):
-                raise ValueError("Enter a hex color such as #A38BFF.")
-            for key, value in (
-                ("font", int(size)),
-                ("contrast", contrast),
-                ("accent", accent),
-            ):
-                self.prefs.setValue(key, value)
-            self.applyAppearance()
+    def appearanceSettings(self):
+        self.settingsHub()
+        self.settingsPage.setCurrentIndex(0)
 
     def automaticUpdates(self):
         enabled = self.menuActions["Check for updates automatically"].isChecked()
@@ -1390,53 +1413,20 @@ class Studio(QMainWindow):
         self.diagnostics_dialog.raise_()
 
     def settingsHub(self):
+        if self.settingsPage is None:
+            from ui_settings import SettingsPages
+            self.settingsPage = SettingsPages(self)
+            self.pages.addWidget(self.settingsPage)
+        self.settingsPage.refresh_extensions()
+        self.switchPage(self.settingsPage)
+
+    def setCacheLimit(self, size):
         import engine
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Fusion Studio Settings")
-        dialog.resize(490, 450)
-        layout = QVBoxLayout(dialog)
-        search = QLineEdit()
-        search.setPlaceholderText("Search settings")
-        layout.addWidget(search)
-        entries = []
-
-        def action(label, fn):
-            control = button(label, fn)
-            entries.append((label, control))
-            layout.addWidget(control)
-
-        def cache_limit():
-            current = self.prefs.value("analysisCacheMiB", 2048, type=int)
-            size, ok = QInputDialog.getInt(dialog, "Analysis cache", "Limit (MiB)", current, 0, 32768, 64)
-            if ok:
-                self.prefs.setValue("analysisCacheMiB", size)
-                engine.ANALYSIS_LIMIT = size*1024**2
-                threading.Thread(target=engine.prune_cache, daemon=True).start()
-
-        action("Appearance and accessibility", self.appearance)
-        action("Workspace layout", self.layoutChooser)
-        action("Keyboard shortcuts", self.shortcuts)
-        action("Performance profile", self.choosePerformance)
-        action("Storage · waveform and beat analysis cache", cache_limit)
-        action("Network · check for updates", lambda: self.checkUpdate(manual=True))
-        action("Extensions · manage optional tools", lambda: (dialog.accept(), self.showTools()))
-        action("Diagnostics · record performance", lambda: (dialog.accept(), self.showDiagnostics()))
-        search.textChanged.connect(lambda value: [
-            control.setVisible(value.strip().casefold() in label.casefold())
-            for label, control in entries
-        ])
-        layout.addStretch()
-        layout.addWidget(button("Close", dialog.accept))
-        dialog.exec_()
-
-    def choosePerformance(self):
-        profiles = ["Battery Saver", "Balanced", "High Quality"]
-        current = self.prefs.value("performanceProfile", "Balanced")
-        selected, ok = QInputDialog.getItem(self, "Performance", "Preview profile", profiles,
-                                          profiles.index(current) if current in profiles else 1, False)
-        if ok:
-            self.prefs.setValue("performanceProfile", selected)
-            self.applyPerformance(selected)
+        if size == self.prefs.value("analysisCacheMiB", 2048, type=int):
+            return
+        self.prefs.setValue("analysisCacheMiB", size)
+        engine.ANALYSIS_LIMIT = size * 1024**2
+        threading.Thread(target=engine.prune_cache, daemon=True).start()
 
     def applyPerformance(self, profile):
         self.ecoToggle.setChecked(profile == "Battery Saver")
@@ -1615,16 +1605,17 @@ class Studio(QMainWindow):
         dialog.exec_()
 
     def toggleLibrary(self):
-        self.libraryPane.setVisible(self.libraryToggle.isChecked())
+        self.libraryPane.setVisible(self.libraryWorkspace or self.libraryToggle.isChecked())
 
     def setEco(self, on):
         if on == self.eco:
             return
         self.eco = on
-        if on:
-            self.previousWorkers = self.manager.slots.value()
-        self.manager.slots.setValue(1 if on else self.previousWorkers)
-        self.manager.slots.setEnabled(not on)
+        if self._manager is not None:
+            if on:
+                self.previousWorkers = self._manager.slots.value()
+            self._manager.slots.setValue(1 if on else self.previousWorkers)
+            self._manager.slots.setEnabled(not on)
         self.tl.update()
 
     def zoom(self, f):
@@ -2307,6 +2298,58 @@ class Studio(QMainWindow):
         if load and self.diagnostic is load[0]:
             load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
 
+    @property
+    def manager(self):
+        if self._manager is None:
+            from manager import Manager
+            self._manager = Manager(self)
+            if self.eco:
+                self.previousWorkers = self._manager.slots.value()
+                self._manager.slots.setValue(1)
+                self._manager.slots.setEnabled(False)
+        return self._manager
+
+    def register_ui_extension(self, name, open_view, preference=None):
+        if name in self.ui_extensions:
+            raise ValueError(f"Duplicate UI extension: {name}")
+        self.ui_extensions[name] = (open_view, preference)
+
+    def switchPage(self, target):
+        current = self.pages.currentWidget()
+        if current is self.beatFrame and current is not target:
+            if self.busy:
+                self.msg.setText("Finish or cancel the Beat Lab job before switching.")
+                return False
+            self.beatPage.stop_preview()
+        self.pages.setCurrentWidget(target)
+        self.shortcutFocus(None, QApplication.focusWidget())
+        return True
+
+    def showStudio(self):
+        if self.switchPage(self.studioPage):
+            self.libraryWorkspace = False
+            self.editor.show()
+            self.libraryActions.hide()
+            self.toggleLibrary()
+
+    def showLibrary(self):
+        if self.switchPage(self.studioPage):
+            self.libraryWorkspace = True
+            self.editor.hide()
+            self.libraryActions.show()
+            self.toggleLibrary()
+            self.find.setFocus()
+
+    def closeBeatPage(self, _=None):
+        if self.beatPage is not None:
+            page, frame = self.beatPage, self.beatFrame
+            self.beatPage = self.beatFrame = None
+            page.stop_preview()
+            QApplication.instance().removeEventFilter(page)
+            self.pages.removeWidget(frame)
+            frame.deleteLater()
+            self.showStudio()
+
     def showTools(self):
         self.showMedia()
         self.manager.tabs.setCurrentIndex(2)
@@ -2318,7 +2361,14 @@ class Studio(QMainWindow):
                 self.showTools()
             return
         from prefabs import Prefabs
-        Prefabs(self, button, row, sampler).exec_()
+        if sampler is not None:
+            # The target pad belongs to this Beat Lab dialog.
+            Prefabs(self, button, row, sampler).exec_()
+        else:
+            if self.prefabsWindow is None:
+                self.prefabsWindow = Prefabs(self, button, row)
+            self.prefabsWindow.show()
+            self.prefabsWindow.raise_()
 
     def showBeatLab(self):
         if not self.prefs.value("beatLab", False, type=bool):
@@ -2327,6 +2377,9 @@ class Studio(QMainWindow):
             return
         if self.busy:
             self.msg.setText("Finish the active job before opening Beat Lab.")
+            return
+        if self.beatPage is not None:
+            self.switchPage(self.beatFrame)
             return
         from beatlab import BeatLab, new_pattern
         patterns = self.d.get("beat_patterns", {})
@@ -2343,10 +2396,18 @@ class Studio(QMainWindow):
                 return
             if label != labels[0]:
                 pattern = patterns[ids[labels.index(label) - 1]]
-        BeatLab(self, pattern or new_pattern(self.d["bpm"]), button, row, spin).exec_()
+        self.beatPage = BeatLab(self, pattern or new_pattern(self.d["bpm"]), button, row, spin)
+        self.beatPage.setWindowModality(Qt.NonModal)
+        self.beatPage.setWindowFlags(Qt.Widget)
+        self.beatPage.finished.connect(self.closeBeatPage)
+        self.beatFrame = QScrollArea()
+        self.beatFrame.setWidgetResizable(True)
+        self.beatFrame.setWidget(self.beatPage)
+        self.pages.addWidget(self.beatFrame)
+        self.switchPage(self.beatFrame)
 
     def restart(self):
-        if self.busy or self.manager.active():
+        if self.busy or (self._manager is not None and self._manager.active()):
             raise ValueError("Finish active jobs before restarting.")
         self.stop()
         if self.dirty:
@@ -2359,6 +2420,7 @@ class Studio(QMainWindow):
         QApplication.instance().quit()
 
     def showMedia(self):
+        self.manager.syncExtensionChecks()
         self.manager.show()
         self.manager.raise_()
         self.manager.activateWindow()
@@ -2777,6 +2839,9 @@ class Studio(QMainWindow):
             self.redraw += 1
             if self.redraw % (5 if self.eco else 2):
                 return
+            if not self.editor.isVisible():
+                self.posn = self.player.position()
+                return
             db = round(20 * math.log10(max(self.player.peak, 0.001)))
             self.meter.setValue(60 + db)
             self.meter.setFormat(f"{db} dB")
@@ -2874,6 +2939,7 @@ class Studio(QMainWindow):
             graph([c])
         self.stop()
         self.session = uid()
+        self.closeBeatPage()
         self.d = d
         self.media = {}
         if hasattr(self, "tl"):
@@ -2894,7 +2960,7 @@ class Studio(QMainWindow):
             self.diagnostic_load = self.diagnostic, load_started
 
     def closeEvent(self, e):
-        if self.manager.active():
+        if self._manager is not None and self._manager.active():
             e.ignore()
             self.showMedia()
             self.manager.note.setText("Finish or cancel media jobs before quitting.")
@@ -2904,6 +2970,7 @@ class Studio(QMainWindow):
             return
         if self.diagnostics_dialog:
             self.diagnostics_dialog.stop()
+        self.closeBeatPage()
         self.stop()
         self.recovery.unlink(missing_ok=True)
         if self.output:
@@ -2919,8 +2986,8 @@ def app():
     a.setStyle("Fusion")
     stylesheet(a)
     for icon in (
-        Path(__file__).with_name("packaging") / "fusion-studio.svg",
-        Path("/usr/share/icons/hicolor/scalable/apps/fusion-studio.svg"),
+        Path(__file__).with_name("packaging") / "fusion-studio.png",
+        Path("/usr/share/fusion-studio/fusion-studio.png"),
     ):
         if icon.is_file():
             a.setWindowIcon(QIcon(str(icon)))
@@ -2964,7 +3031,8 @@ def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
         sheet += (
             "QPushButton,QToolButton,QComboBox,QDoubleSpinBox { min-height: 26px; }"
         )
-    a.setStyleSheet(sheet)
+    if a.styleSheet() != sheet:
+        a.setStyleSheet(sheet)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,54 @@ window.show()
 window.resize(1280, 720)
 window.activateWindow()
 QTest.qWait(60)
+assert window._manager is None and window.beatPage is None and window.settingsPage is None
+window.settingsHub()
+assert window.pages.currentWidget() is window.settingsPage
+assert window.settingsPage.count() == 5 and window._manager is None
+enable = window.settingsPage.extension_checks["beatLab"]
+enable.setChecked(True)
+assert window.prefs.value("beatLab", False, type=bool)
+window.showBeatLab()
+beat = window.beatPage
+QTest.qWait(30)
+assert window.pages.currentWidget() is window.beatFrame and beat.isVisible()
+assert (window.width(), window.height()) == (1280, 720)
+beat.table.setCurrentCell(0, 0)
+beat.table.setFocus()
+hits_before = dict(beat.pattern["hits"])
+QTest.keyClick(beat.table, Qt.Key_Return)
+assert beat.pattern["hits"] != hits_before
+QTest.keyClick(beat.table, Qt.Key_Z, Qt.ControlModifier)
+assert beat.pattern["hits"] == hits_before
+window.showLibrary()
+assert not beat.isVisible() and not beat.sampler.timer.isActive()
+assert window.libraryPane.isVisible() and window.editor.isHidden()
+window.showBeatLab()
+assert window.beatPage is beat
+beat.reject()
+assert window.beatPage is None and window.editor.isVisible()
+enable.setChecked(False)
+assert not window.prefs.value("beatLab", True, type=bool)
+
+from ui_settings import read_theme
+
+theme = Path(profile.name) / "theme.json"
+asset = Path(profile.name) / "icon.png"
+asset.write_bytes((Path(__file__).resolve().parents[1] / "packaging/fusion-studio-32.png").read_bytes())
+theme.write_text('{"accent": "#48C3B2", "icon": "icon.png"}')
+accent, icon = read_theme(theme)
+assert accent == "#48C3B2" and not icon.isNull()
+window.settingsPage.change_theme(str(theme))
+assert window.prefs.value("themeFile") == str(theme)
+window.settingsPage.change_theme("")
+theme.write_text('{"accent": "#48C3B2", "icon": "../icon.png"}')
+try:
+    read_theme(theme)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Theme accepted an out-of-directory icon")
+
 try:
     binding_map({"One": "A", "Two": "B"}, {"One": "B"})
 except ValueError:

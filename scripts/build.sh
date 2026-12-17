@@ -18,15 +18,15 @@ Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
 END
-install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py beatlab.py updates.py jobs.py transport.py acquisition.py manager.py fusion.py "$root/usr/share/fusion-studio/"
+install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py beatlab.py updates.py jobs.py transport.py acquisition.py manager.py ui_settings.py fusion.py "$root/usr/share/fusion-studio/"
 install -Dm644 scripts/diagnostics.py "$root/usr/share/fusion-studio/scripts/diagnostics.py"
 revision=$(git rev-parse --verify HEAD 2>/dev/null || true)
 printf '%s\n' "$revision" > "$root/usr/share/fusion-studio/build-revision"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -sB /usr/share/fusion-studio/fusion.py' >"$root/usr/bin/fusion-studio"
 chmod 755 "$root/usr/bin/fusion-studio"
 install -Dm644 packaging/fusion-studio.desktop "$root/usr/share/applications/fusion-studio.desktop"
-install -Dm644 packaging/fusion-studio.svg "$root/usr/share/icons/hicolor/scalable/apps/fusion-studio.svg"
-for size in 16 32; do
+install -Dm644 packaging/fusion-studio.png "$root/usr/share/fusion-studio/fusion-studio.png"
+for size in 16 32 256; do
   install -Dm644 "packaging/fusion-studio-${size}.png" "$root/usr/share/icons/hicolor/${size}x${size}/apps/fusion-studio.png"
 done
 install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"

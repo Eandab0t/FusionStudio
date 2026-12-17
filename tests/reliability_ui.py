@@ -34,4 +34,7 @@ with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
 assert list(lab.pattern["hits"]) == ["0:0"]
 assert lab.jam_snapshot is None
 assert not studio.d.get("beat_patterns")
+lab.done(0)
+studio.close()
+application.processEvents()
 print("Snapping, preview profiles and Beat Lab jam isolation passed")

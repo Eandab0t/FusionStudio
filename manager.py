@@ -211,11 +211,11 @@ class Manager(QDialog):
                 ),
             )
         )
-        beats = QCheckBox("Enable Beat Lab")
+        beats = self.beats = QCheckBox("Enable Beat Lab")
         beats.setChecked(self.w.prefs.value("beatLab", False, type=bool))
         beats.toggled.connect(lambda enabled: self.w.prefs.setValue("beatLab", enabled))
         tools.addWidget(beats)
-        prefabs = QCheckBox("Enable local Prefabs library")
+        prefabs = self.prefabs = QCheckBox("Enable local Prefabs library")
         prefabs.setChecked(self.w.prefs.value("prefabs", False, type=bool))
         prefabs.toggled.connect(lambda enabled: self.w.prefs.setValue("prefabs", enabled))
         tools.addWidget(prefabs)
@@ -361,6 +361,10 @@ class Manager(QDialog):
             )
         )
         self.versionsReady.emit("   /   ".join(statuses))
+
+    def syncExtensionChecks(self):
+        self.beats.setChecked(self.w.prefs.value("beatLab", False, type=bool))
+        self.prefabs.setChecked(self.w.prefs.value("prefabs", False, type=bool))
 
     def install(self):
         if self.active() or self.w.busy:
