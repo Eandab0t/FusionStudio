@@ -104,20 +104,70 @@ w.stop()
 export_button = next(
     button for button in w.findChildren(QPushButton) if button.text() == "Export…"
 )
-w.dialog = lambda *a: ["wav", "44100", "320", "24", 2, 1]
-with patch.object(QFileDialog, "getSaveFileName") as save_as:
+def open_export(format_name="wav", start=0.125, end_time=2.375, cancel=False):
+    dialog_errors = []
+    opened = []
+
+    def configure():
+        dialog = a.activeModalWidget()
+        try:
+            assert isinstance(dialog, QDialog)
+            assert dialog.windowTitle().startswith("Export audible lanes")
+            opened.append(dialog)
+            fields = dialog.findChildren(QDoubleSpinBox)
+            assert len(fields) == 2 and all(field.decimals() == 3 for field in fields)
+            fields[0].setValue(start)
+            fields[1].setValue(end_time)
+            assert [field.value() for field in fields] == [start, end_time]
+            dialog.findChildren(QComboBox)[0].setCurrentText(format_name)
+            action = QDialogButtonBox.Cancel if cancel else QDialogButtonBox.Ok
+            dialog.findChild(QDialogButtonBox).button(action).click()
+        except Exception as exc:
+            dialog_errors.append(exc)
+            if isinstance(dialog, QDialog):
+                dialog.reject()
+
+    QTimer.singleShot(0, configure)
     export_button.click()
+    if dialog_errors:
+        raise dialog_errors[0]
+    assert opened
+
+
+project = copy.deepcopy(w.d)
+saved_project = (root / "check.fusion").read_bytes()
+with patch.object(QFileDialog, "getSaveFileName") as save_as:
+    open_export(cancel=True)
+    save_as.assert_not_called()
+    open_export(start=2, end_time=1)
     save_as.assert_not_called()
 assert errors.pop() == "Set the end time after the start time."
+with patch.object(QFileDialog, "getSaveFileName", return_value=("", "")):
+    open_export()
+assert not w.busy
 for ext in ("wav", "mp3", "flac"):
-    w.dialog = lambda *a: [ext, "44100", "320", "24", 0, 2]
     with patch.object(
         QFileDialog, "getSaveFileName", return_value=(str(root / "export"), "")
     ), patch.object(jobs.os, "link", side_effect=OSError(errno.EOPNOTSUPP, "No hard links")):
-        export_button.click()
+        open_export(ext)
         wait()
     exported = root / f"export.{ext}"
-    assert abs(analyze(exported)["duration"] - 2) < 0.06
+    assert abs(analyze(exported)["duration"] - 2.25) < 0.06
+cancelled_export = root / "cancelled.wav"
+run_job = jobs.run
+with patch.object(
+    QFileDialog, "getSaveFileName", return_value=(str(cancelled_export), "")
+), patch.object(
+    jobs, "run", side_effect=lambda cmd, cancel, report, total: run_job(
+        ["sleep", "15"], cancel, report, total
+    )
+):
+    open_export()
+    assert w.busy and w.cancelBtn.isVisible()
+    w.cancelBtn.click()
+    wait()
+assert w.msg.text() == "Job cancelled" and not cancelled_export.exists()
+assert w.d == project and (root / "check.fusion").read_bytes() == saved_project
 Path(paths[0]).unlink()
 w.load(str(root / "check.fusion"))
 try:

@@ -2645,8 +2645,8 @@ class Studio(QMainWindow):
                 ("Hz", ["44100", "48000"]),
                 ("MP3 kbps", ["320", "192", "128"]),
                 ("WAV bits", ["24", "16"]),
-                ("From s", (0, total, 0, 3)),
-                ("Until s", (0, total, total, 3)),
+                ("From s", (0, total, 0, None, 3)),
+                ("Until s", (0, total, total, None, 3)),
             ],
         )
         if not r:
