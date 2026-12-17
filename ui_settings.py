@@ -58,7 +58,7 @@ class SettingsPages(QTabWidget):
         contrast.setChecked(studio.prefs.value("contrast", False, type=bool))
         contrast.toggled.connect(lambda value: self.setting("contrast", value, studio.applyAppearance))
         display.addRow(contrast)
-        accent = QLineEdit(studio.prefs.value("accent", "#A38BFF"))
+        accent = QLineEdit(studio.prefs.value("accent", "#3D6BFF"))
         accent.setPlaceholderText("#RRGGBB")
         accent.editingFinished.connect(lambda: self.set_accent(accent))
         display.addRow("Accent", accent)
@@ -137,7 +137,7 @@ class SettingsPages(QTabWidget):
                 c in "0123456789abcdefABCDEF" for c in color[1:]):
             self.setting("accent", color, self.studio.applyAppearance)
         else:
-            field.setText(self.studio.prefs.value("accent", "#A38BFF"))
+            field.setText(self.studio.prefs.value("accent", "#3D6BFF"))
 
     def update_theme_label(self):
         name = self.studio.prefs.value("themeFile", "")

@@ -102,7 +102,7 @@ QTest.qWait(400)
 assert w.player, w.msg.text()
 w.stop()
 export_button = next(
-    button for button in w.findChildren(QPushButton) if button.text() == "Export…"
+    button for button in w.findChildren(QPushButton) if button.objectName() == "action-export"
 )
 def open_export(format_name="wav", start=0.125, end_time=2.375, cancel=False):
     dialog_errors = []

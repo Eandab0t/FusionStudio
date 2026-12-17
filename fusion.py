@@ -6,10 +6,11 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from engine import *
 import jobs
+from ui_design import TOKENS, icon
 from transport import Playback, Output
 
 
-colors = ["#A38BFF", "#48C3B2", "#F1AD72", "#78BAFA", "#ED8BB8"]
+colors = TOKENS["track_colors"]
 
 
 LAYOUTS = {
@@ -260,7 +261,7 @@ class Timeline(QWidget):
         z = self.zoom
         left = w.scroll.horizontalScrollBar().value()
         top = w.scroll.verticalScrollBar().value()
-        p.fillRect(r, QColor("#101115"))
+        p.fillRect(r, QColor(TOKENS["canvas"]))
         beat = 60 / w.d["bpm"]
         origin = w.origin() % (4 * beat)
         first = math.floor(((r.left() - 142) / z - origin) / beat)
@@ -407,7 +408,7 @@ class Timeline(QWidget):
                     p.drawLine(x, box.top() + 4, x, box.bottom() - 4)
             p.restore()
         # The scroll area repaints these strips after scrolling in either axis.
-        p.fillRect(r.left(), top, r.width(), 42, QColor("#1D2027"))
+        p.fillRect(r.left(), top, r.width(), 42, QColor(TOKENS["panel"]))
         for i in range(first // stride * stride, last + 1, stride):
             t = i * beat + origin
             x = self.x(t)
@@ -427,7 +428,7 @@ class Timeline(QWidget):
                 y = 42 + i * self.h
                 if y + self.h <= top or y > r.bottom():
                     continue
-                p.fillRect(left, y, 142, self.h - 1, QColor("#1D2027"))
+                p.fillRect(left, y, 142, self.h - 1, QColor(TOKENS["panel"]))
                 p.fillRect(
                     left + 4,
                     y + 7,
@@ -669,7 +670,19 @@ class Studio(QMainWindow):
         self.setWindowTitle("Fusion Studio  •  Untitled")
         main = QWidget()
         self.pages = QStackedWidget()
-        self.setCentralWidget(self.pages)
+        shell = QWidget()
+        shellLayout = QHBoxLayout(shell)
+        shellLayout.setContentsMargins(0, 0, 0, 0)
+        shellLayout.setSpacing(0)
+        self.setCentralWidget(shell)
+        rail = QWidget()
+        rail.setObjectName("navRail")
+        rail.setFixedWidth(66)
+        nav = QVBoxLayout(rail)
+        nav.setContentsMargins(4, 5, 4, 4)
+        nav.setSpacing(3)
+        shellLayout.addWidget(rail)
+        shellLayout.addWidget(self.pages, 1)
         self.pages.addWidget(main)
         self.studioPage = main
         self.beatPage = None
@@ -781,17 +794,31 @@ class Studio(QMainWindow):
         self.brandIcon.setPixmap(self.defaultIcon.pixmap(22, 22))
         bar.addWidget(self.brandIcon)
         bar.addWidget(brand)
-        workspace_menu = QToolButton()
-        workspace_menu.setText("Workspace")
-        workspace_menu.setPopupMode(QToolButton.InstantPopup)
-        workspaces = QMenu(workspace_menu)
-        for label, action in (
-            ("Studio", self.showStudio), ("Library", self.showLibrary),
-            ("Beat Lab", self.showBeatLab),
+        self.navigation = QButtonGroup(self)
+        for label, key, action in (
+            ("Studio", "studio", self.showStudio),
+            ("Library", "library", self.showLibrary),
+            ("Beat Lab", "beatlab", self.showBeatLab),
+            ("Align", "beatalign", self.showAlignment),
+            ("Downloads", "downloads", self.showMedia),
+            ("Extensions", "extensions", self.showTools),
+            ("Settings", "settings", self.settingsHub),
         ):
-            workspaces.addAction(label).triggered.connect(action)
-        workspace_menu.setMenu(workspaces)
-        bar.addWidget(workspace_menu)
+            control = QToolButton()
+            control.setObjectName("nav-" + key)
+            control.setText({"Downloads": "Media", "Extensions": "Add-ons"}.get(label, label))
+            control.setAccessibleName(label)
+            control.setToolTip(label)
+            control.setIcon(icon(key))
+            control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            if key not in ("downloads", "extensions", "visualizer", "beatalign"):
+                control.setCheckable(True)
+                self.navigation.addButton(control)
+            control.clicked.connect(lambda checked, fn=action: fn())
+            nav.addWidget(control)
+        nav.addStretch()
+        rail.findChild(QToolButton, "nav-studio").setChecked(True)
         self.libraryToggle = button("Library", self.toggleLibrary)
         self.libraryToggle.setCheckable(True)
         self.libraryToggle.setChecked(True)
@@ -801,39 +828,17 @@ class Studio(QMainWindow):
         self.inspectorToggle.setChecked(True)
         self.inspectorToggle.setToolTip("Show or hide the clip inspector")
         bar.addWidget(self.inspectorToggle)
-        for text, fn in [
-            ("Import", self.pick),
-            ("Download", self.showMedia),
-            ("Save", self.save),
-        ]:
-            bar.addWidget(button(text, fn))
-        for caption, entries in [
-            (
-                "Edit",
-                [
-                    ("Undo", self.back),
-                    ("Redo", lambda: self.back(True)),
-                    ("Split", self.cut),
-                    ("Toggle Sample Mode", self.sampleMode),
-                ],
-            ),
-            (
-                "Mix",
-                [
-                    ("Set backing", self.backing),
-                    ("Sync", self.syncSelected),
-                    ("Transition", self.transitionEditor),
-                    ("Separate", self.stems),
-                ],
-            ),
-        ]:
+        for label, key, action in (
+            ("Import", "import", self.pick), ("Save", "save", self.save),
+            ("Undo", "undo", self.back), ("Redo", "redo", lambda: self.back(True)),
+            ("Split", "split", self.cut),
+        ):
             control = QToolButton()
-            control.setText(caption)
-            control.setPopupMode(QToolButton.InstantPopup)
-            menu = QMenu(control)
-            for label, handler in entries:
-                menu.addAction(label).triggered.connect(lambda _, fn=handler: fn())
-            control.setMenu(menu)
+            control.setIcon(icon(key))
+            control.setText(label)
+            control.setAccessibleName(label)
+            control.setToolTip(label)
+            control.clicked.connect(lambda checked, fn=action: fn())
             bar.addWidget(control)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -844,18 +849,18 @@ class Studio(QMainWindow):
         )
         self.ecoToggle.toggled.connect(self.setEco)
         bar.addWidget(self.ecoToggle)
-        bar.addWidget(button("Settings", self.settingsHub))
         export = button("Export…", self.export)
-        export.setObjectName("hot")
+        export.setObjectName("action-export")
+        export.setIcon(icon("export"))
         bar.addWidget(export)
         layout.setContentsMargins(6, 5, 6, 4)
         layout.setSpacing(5)
-        self.vertical = QSplitter(Qt.Vertical)
-        layout.addWidget(self.vertical, 1)
+        self.browserSplitter = QSplitter(Qt.Horizontal)
+        layout.addWidget(self.browserSplitter, 1)
         self.libraryPane = QWidget()
         libraryLayout = QVBoxLayout(self.libraryPane)
         libraryLayout.setContentsMargins(0, 0, 0, 0)
-        self.vertical.addWidget(self.libraryPane)
+        self.browserSplitter.addWidget(self.libraryPane)
         self.lib = Library()
         self.lib.setHeaderLabels(
             [
@@ -883,29 +888,30 @@ class Studio(QMainWindow):
         self.find = QLineEdit()
         self.find.setPlaceholderText("Search library")
         self.find.textChanged.connect(self.filter)
-        libraryLayout.addWidget(
-            row(
-                self.find,
-                button("Preview song", self.preview),
-                button("Automix…", self.autoMix),
-                button("Relink missing", self.relink),
-                QLabel("Drop audio onto a lane   •   Click lane name for mix controls"),
-            )
-        )
-        self.libraryActions = row(
-            button("Download Media…", self.showMedia),
-            button("Local Prefabs…", self.showPrefabs),
-            button("Back to Studio", self.showStudio),
-        )
-        self.libraryActions.hide()
-        libraryLayout.addWidget(self.libraryActions)
+        libraryLayout.addWidget(QLabel("Media Library"))
+        libraryLayout.addWidget(self.find)
+        media = QToolButton()
+        media.setText("Library actions")
+        media.setPopupMode(QToolButton.InstantPopup)
+        actions = QMenu(media)
+        for label, action in (
+            ("Preview song", self.preview), ("Automix…", self.autoMix),
+            ("Relink missing", self.relink), ("Local Prefabs…", self.showPrefabs),
+        ):
+            actions.addAction(label).triggered.connect(action)
+        media.setMenu(actions)
+        libraryLayout.addWidget(media)
+        self.lib.setHeaderLabels(["Title", "Artist", "Time", "BPM", "Pulse score",
+                                  "Key / Camelot", "Format", "Status"])
+        self.lib.setColumnWidth(0, 144)
         libraryLayout.addWidget(self.lib)
         editor = self.editor = QWidget()
-        self.vertical.addWidget(editor)
+        self.browserSplitter.addWidget(editor)
         stage = QVBoxLayout(editor)
         stage.setContentsMargins(0, 0, 0, 0)
-        self.vertical.setChildrenCollapsible(False)
-        self.vertical.setSizes([136, 520])
+        self.browserSplitter.setChildrenCollapsible(False)
+        self.browserSplitter.setSizes([220, 820])
+        self.browserSplitter.setStretchFactor(1, 1)
         self.bpm = spin(30, 300, 120, self.tempo)
         self.master = spin(
             -60, 12, -3, lambda x: self.edit(lambda: self.d.update(master=x)), 1
@@ -927,7 +933,7 @@ class Studio(QMainWindow):
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.tl)
         self.meter = QProgressBar()
-        self.meter.setMinimumWidth(102)
+        self.meter.setFixedWidth(108)
         self.meter.setRange(0, 60)
         self.meter.setValue(0)
         self.meter.setFormat("−∞ dB")
@@ -938,52 +944,29 @@ class Studio(QMainWindow):
             self.scroll.verticalScrollBar(),
         ):
             scrollBar.valueChanged.connect(lambda _: self.tl.update())
-        rack = QHBoxLayout()
-        rack.setSpacing(6)
-        stage.addLayout(rack, 1)
-        transport = QWidget()
-        transport.setObjectName("transportRack")
-        controls = QVBoxLayout(transport)
-        controls.setContentsMargins(8, 8, 8, 8)
-        controls.setSpacing(6)
-        heading = QLabel("Transport")
-        heading.setObjectName("rackHeading")
-        controls.addWidget(heading)
-        controls.addWidget(self.clock)
         play = button("Play / Pause", self.play)
         play.setObjectName("hot")
-        controls.addWidget(row(play, button("Stop", self.stop)))
-        controls.addWidget(row(
-            button("|◀", lambda: self.seek(0), "Go to project start"),
-            button("−5s", lambda: self.seek(max(0, self.posn - 5)), "Seek back five seconds"),
-            button("+5s", lambda: self.seek(self.posn + 5), "Seek forward five seconds"),
-        ))
-        controls.addWidget(self.meter)
-        mix = QFormLayout()
-        mix.addRow("BPM", self.bpm)
-        mix.addRow("Master dB", self.master)
-        mix.addRow("Snap", self.snap)
-        controls.addLayout(mix)
-        controls.addWidget(self.loop)
-        controls.addWidget(self.follow)
-        controls.addWidget(row(
-            button("−", lambda: self.zoom(0.7), "Zoom out"),
-            button("+", lambda: self.zoom(1.4), "Zoom in"),
-            button("Height", self.heightToggle, "Change lane height"),
-        ))
-        controls.addStretch()
-        rack.addWidget(transport)
+        play.setIcon(icon("play"))
+        stop = button("Stop", self.stop)
+        stop.setIcon(icon("stop"))
+        stage.addWidget(row(play, stop, self.clock, self.meter, "BPM", self.bpm))
+        zoom_out = button("−", lambda: self.zoom(.7), "Zoom out")
+        zoom_in = button("+", lambda: self.zoom(1.4), "Zoom in")
+        zoom_out.setIcon(icon("zoom_out"))
+        zoom_in.setIcon(icon("zoom_in"))
+        stage.addWidget(row("Snap", self.snap, self.loop, self.follow, "Master dB",
+                            self.master, zoom_out, zoom_in))
         body = self.body = QSplitter(Qt.Horizontal)
-        rack.addWidget(body, 1)
+        stage.addWidget(body, 1)
         body.addWidget(self.scroll)
         self.panel = QScrollArea()
-        self.panel.setMinimumWidth(334)
+        self.panel.setMinimumWidth(160)
         self.panel.setWidgetResizable(True)
         self.panel.setObjectName("inspector")
         body.addWidget(self.panel)
         self.inspectorToggle.toggled.connect(self.panel.setVisible)
         body.setChildrenCollapsible(False)
-        body.setSizes([960, 342])
+        body.setSizes([740, 270])
         body.setStretchFactor(0, 1)
         self.clipHint = QLabel()
         self.clipHint.setMinimumWidth(132)
@@ -1043,6 +1026,13 @@ class Studio(QMainWindow):
         self.updateClock()
         self.refresh()
         self.applyLayout(self.prefs.value("layout", "Studio"))
+        if self.prefs.contains("v2Panels"):
+            library, inspector, left, right = self.preference("v2Panels", [True, True, 220, 270])
+            self.libraryToggle.setChecked(library)
+            self.toggleLibrary()
+            self.inspectorToggle.setChecked(inspector)
+            self.browserSplitter.setSizes([left, max(400, self.width() - left)])
+            self.body.setSizes([max(300, self.width() - left - right), right])
         import engine
         engine.ANALYSIS_LIMIT = self.prefs.value("analysisCacheMiB", 2048, type=int)*1024**2
         profile = self.prefs.value("performanceProfile", "")
@@ -1257,8 +1247,11 @@ class Studio(QMainWindow):
         self.libraryToggle.setChecked(library)
         self.toggleLibrary()
         self.inspectorToggle.setChecked(inspector)
-        self.vertical.setSizes([top, max(100, self.height() - top)])
-        self.body.setSizes([max(200, self.width() - side), side])
+        width = max(600, self.width() - 66)
+        library_width = max(180, min(320, top if top >= 180 else 220))
+        inspector_width = max(180, min(420, side if side < 330 else 270))
+        self.browserSplitter.setSizes([library_width, width - library_width])
+        self.body.setSizes([width - library_width - inspector_width, inspector_width])
         self.tl.h = height
         self.tl.resizeGrid()
         self.prefs.setValue("layout", name)
@@ -1312,7 +1305,7 @@ class Studio(QMainWindow):
                         self.libraryToggle.isChecked(),
                         not self.panel.isHidden(),
                         self.tl.h,
-                        self.vertical.sizes()[0],
+                        self.browserSplitter.sizes()[0],
                         self.body.sizes()[-1],
                     ]
             self.prefs.setValue("layouts", json.dumps(custom))
@@ -1342,7 +1335,7 @@ class Studio(QMainWindow):
 
     def applyAppearance(self):
         size = self.prefs.value("font", 9, type=int)
-        accent = project_color(self.prefs.value("accent", ""), "#A38BFF").name()
+        accent = project_color(self.prefs.value("accent", ""), "#3D6BFF").name()
         icon = self.defaultIcon
         if filename := self.prefs.value("themeFile", ""):
             from ui_settings import read_theme
@@ -1737,10 +1730,14 @@ class Studio(QMainWindow):
         if old:
             old.deleteLater()
         p = QWidget()
+        p.setObjectName("clip-inspector")
         self.panel.setWidget(p)
         l = QVBoxLayout(p)
         l.setSpacing(5)
         add = l.addWidget
+        title = QLabel("Clip Inspector")
+        title.setObjectName("rackHeading")
+        add(title)
         cs = self.selected()
         if not cs:
             add(QLabel("FIRST MIX"))
@@ -1768,7 +1765,12 @@ class Studio(QMainWindow):
             l.addStretch()
             return
         c = cs[0]
-        sample = QCheckBox("Sample Mode • repeat by dragging right")
+        clip_name = QLabel(self.media.get(c["path"], {}).get("title", Path(c["path"]).stem))
+        clip_name.setTextFormat(Qt.PlainText)
+        clip_name.setWordWrap(True)
+        add(clip_name)
+        sample = QCheckBox("Sample Mode")
+        sample.setToolTip("Repeat by dragging the right edge")
         sample.setChecked(bool(c.get("sample")))
         sample.clicked.connect(lambda _: self.sampleMode())
         add(sample)
@@ -1825,9 +1827,8 @@ class Studio(QMainWindow):
                 f"CLIP    {clock(duration(c))}    •    {c['bpm']*c['speed']:.2f} BPM"
             )
         )
-        add(
-            row("Start s", field("start", 0, 86400, 3), "dB", field("gain", -60, 18, 1))
-        )
+        add(row("Start (s)", field("start", 0, 86400, 3)))
+        add(row("Gain (dB)", field("gain", -60, 18, 1)))
         add(row("Source BPM", field("bpm", 0, 600), button("Tap", self.tap)))
         add(
             row(
@@ -1865,7 +1866,8 @@ class Studio(QMainWindow):
         lock = QCheckBox("Keep pitch")
         lock.setChecked(c["lock"])
         lock.clicked.connect(lambda x: put(lock=x))
-        add(row(lock, "Pitch st", field("pitch", -24, 24)))
+        add(lock)
+        add(row("Pitch (st)", field("pitch", -24, 24)))
         key = QComboBox()
         key.addItems(["?"] + NOTES)
         key.setCurrentText(c["key"])
@@ -1886,9 +1888,9 @@ class Studio(QMainWindow):
                     if current in NOTES
                     else "Unknown"
                 ),
-                button("Match key", self.match),
             )
         )
+        add(button("Match key", self.match))
         add(
             row(
                 button("Reset rate", lambda: put(speed=1, pitch=0, sync=False)),
@@ -1900,14 +1902,8 @@ class Studio(QMainWindow):
                 ),
             )
         )
-        add(
-            row(
-                "QUICK EFFECTS",
-                button("Clear", lambda: put(fx=[])),
-                "Fade s",
-                field("fade", 0.01, 30),
-            )
-        )
+        add(row("Quick effects", button("Clear", lambda: put(fx=[]))))
+        add(row("Fade (s)", field("fade", 0.01, 30)))
 
         def toggle(k):
             put(fx=[f for f in c["fx"] if f != k] if k in c["fx"] else c["fx"] + [k])
@@ -2329,16 +2325,24 @@ class Studio(QMainWindow):
         if self.switchPage(self.studioPage):
             self.libraryWorkspace = False
             self.editor.show()
-            self.libraryActions.hide()
             self.toggleLibrary()
+            self.findChild(QToolButton, "nav-studio").setChecked(True)
+            return True
+        return False
+
+    def showAlignment(self):
+        if self.showStudio() and len(self.selected()) == 2:
+            self.transitionEditor()
+        else:
+            self.msg.setText("Select two clips to edit their transition.")
 
     def showLibrary(self):
         if self.switchPage(self.studioPage):
             self.libraryWorkspace = True
             self.editor.hide()
-            self.libraryActions.show()
             self.toggleLibrary()
             self.find.setFocus()
+            self.findChild(QToolButton, "nav-library").setChecked(True)
 
     def closeBeatPage(self, _=None):
         if self.beatPage is not None:
@@ -2807,7 +2811,7 @@ class Studio(QMainWindow):
             self.diagnostic.count("playback_starts")
 
     def updateClock(self):
-        self.clock.setText(clock(self.posn) + "\n/ " + clock(self.total()))
+        self.clock.setText(clock(self.posn) + " / " + clock(self.total()))
 
     def tick(self):
         if not self.player:
@@ -2970,6 +2974,11 @@ class Studio(QMainWindow):
             return
         if self.diagnostics_dialog:
             self.diagnostics_dialog.stop()
+        self.showStudio()
+        self.prefs.setValue("v2Panels", json.dumps([
+            self.libraryToggle.isChecked(), self.inspectorToggle.isChecked(),
+            self.browserSplitter.sizes()[0], self.body.sizes()[-1],
+        ]))
         self.closeBeatPage()
         self.stop()
         self.recovery.unlink(missing_ok=True)
@@ -2984,6 +2993,16 @@ def app():
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
     a = QApplication(sys.argv)
     a.setStyle("Fusion")
+    palette = a.palette()
+    for role, token in (
+        (QPalette.Window, "panel"), (QPalette.Base, "canvas"),
+        (QPalette.AlternateBase, "panel_alt"), (QPalette.Button, "panel_alt"),
+        (QPalette.Text, "text"), (QPalette.WindowText, "text"),
+        (QPalette.ButtonText, "text"), (QPalette.Highlight, "plum"),
+        (QPalette.HighlightedText, "canvas"),
+    ):
+        palette.setColor(role, QColor(TOKENS[token]))
+    a.setPalette(palette)
     stylesheet(a)
     for icon in (
         Path(__file__).with_name("packaging") / "fusion-studio.png",
@@ -2995,13 +3014,23 @@ def app():
     return a
 
 
-def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
+def stylesheet(a, size=9, accent="#3D6BFF", high=False, touch=False):
     sheet = """
-    QWidget{background:#101115;color:#E4E5EC;font:9pt 'DejaVu Sans'}
-    QMenuBar,QToolBar,QMenu,#inspector QWidget,QHeaderView::section{background:#1D2027}
+    QWidget{color:#EDEDF2;font:9pt 'DejaVu Sans'}
+    QMainWindow,QDialog,QStackedWidget,QScrollArea{background:#1B1C21}
+    QMenuBar,QToolBar,QMenu,#navRail,#inspector,QHeaderView::section{background:#202127}
+    #navRail QToolButton{background:#262730;border:1px solid transparent;padding:4px 0px;font-size:8pt}
+    #navRail QToolButton:hover,#navRail QToolButton:checked{background:#2E303A;border-left:2px solid #3D6BFF}
+    QPushButton#action-export{background:#3D6BFF;color:#FFFFFF;font-weight:bold}
     QMenuBar::item:selected,QMenu::item:selected{background:#49405F}
     QToolBar{spacing:5px;padding:5px;border:none}
-    #transportRack,#transportRack QLabel{background:#1D2027}
+    QWidget#clip-inspector{background:#202127}
+    QToolButton{background:#262730;border:1px solid #383A44;padding:3px}
+    QToolButton:hover,QToolButton:focus{border-color:#3D6BFF}
+    QScrollBar:vertical{width:12px;background:#202127}
+    QScrollBar:horizontal{height:12px;background:#202127}
+    QScrollBar::handle{background:#494B58;border-radius:3px;min-height:18px;min-width:18px}
+    QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0}
     QLabel#rackHeading{font-weight:bold;color:#E4E5EC}
     QLabel#rackClock{font-family:DejaVu Sans Mono;font-weight:bold;color:#E4E5EC}
     QLabel#brand{color:#A38BFF;font-weight:bold;background:#1D2027}
@@ -3023,9 +3052,12 @@ def stylesheet(a, size=9, accent="#A38BFF", high=False, touch=False):
     QSplitter::handle{background:#343742}
     QScrollArea{border:0} QToolTip{background:#292D36;color:white}
     """
-    sheet = sheet.replace("9pt", f"{size}pt").replace("#A38BFF", accent)
+    sheet = (sheet.replace("9pt", f"{size}pt").replace("#A38BFF", accent)
+             .replace("#48C3B2", "#9A6DB0").replace("#292D36", "#262730")
+             .replace("#393E4A", "#383A44").replace("#49405F", "#3C3146")
+             .replace("#483C6B", "#40324B").replace("#266E67", "#785788"))
     if high:
-        sheet = sheet.replace("#E4E5EC", "#FFFFFF").replace("#393E4A", "#AAB1BD")
+        sheet = sheet.replace("#EDEDF2", "#FFFFFF").replace("#383A44", "#AAB1BD")
     sheet += "QWidget:focus { outline: 1px solid " + accent + "; }"
     if touch:
         sheet += (
