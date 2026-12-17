@@ -99,7 +99,9 @@ class SettingsPages(QTabWidget):
             if preference:
                 toggle = QCheckBox(name)
                 toggle.setChecked(studio.prefs.value(preference, False, type=bool))
-                toggle.toggled.connect(lambda on, key=preference: self.setting(key, on))
+                toggle.toggled.connect(
+                    lambda on, key=preference: self.setting(key, on, studio.updateExtensionNavigation)
+                )
                 self.extension_checks[preference] = toggle
                 extensions.addRow(toggle)
             self.action(extensions, f"Open {name}", open_view)

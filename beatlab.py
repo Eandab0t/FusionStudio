@@ -235,6 +235,8 @@ BRICKS = {"Single": (0,), "Double": (0, 2), "Roll": (0, 1, 2, 3),
           "Offbeats": (1, 3), "Silence": ()}
 BRICK_MIME = "application/x-fusion-rhythm-brick"
 SOUND_MIME = "application/x-fusion-sound"
+TAKE_MIME = "application/x-fusion-take"
+HIT_MIME = "application/x-fusion-hit"
 
 
 class DragList(QListWidget):
@@ -288,8 +290,21 @@ class Steps(QTableWidget):
             return
         super().keyPressEvent(event)
 
+    def startDrag(self, actions):
+        entry = self.currentIndex()
+        if self.lab.mode.currentIndex() != 4 or not entry.isValid():
+            return
+        location = f"{entry.row()}:{entry.column()}"
+        if location not in self.lab.pattern["hits"]:
+            return
+        mime = QMimeData()
+        mime.setData(HIT_MIME, location.encode())
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.exec_(Qt.MoveAction)
+
     def dragEnterEvent(self, event):
-        if any(event.mimeData().hasFormat(kind) for kind in (BRICK_MIME, SOUND_MIME, PAD_MIME)):
+        if any(event.mimeData().hasFormat(kind) for kind in (BRICK_MIME, SOUND_MIME, PAD_MIME, TAKE_MIME, HIT_MIME)):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
@@ -299,14 +314,35 @@ class Steps(QTableWidget):
     def dropEvent(self, event):
         index = self.indexAt(event.pos())
         lab = self.lab
+        if not index.isValid():
+            return
+        column = index.column()
+        if lab.mode.currentIndex() == 4:
+            column = lab.arrangement_step(column)
+            take = bytes(event.mimeData().data(TAKE_MIME)).decode(errors="replace")
+            if take and event.source() is lab.takes:
+                if lab.arrange_take(take, column):
+                    event.acceptProposedAction()
+                return
+            if event.source() is self and event.mimeData().hasFormat(HIT_MIME):
+                old = bytes(event.mimeData().data(HIT_MIME)).decode(errors="replace")
+                lane = old.partition(":")[0]
+                target = f"{lane}:{column}"
+                hits = lab.pattern["hits"]
+                if old in hits and target not in hits:
+                    lab.remember()
+                    hits[target] = hits.pop(old)
+                    lab.redraw()
+                    event.acceptProposedAction()
+                return
         pad = bytes(event.mimeData().data(PAD_MIME)).decode(errors="replace")
         if index.isValid() and pad.isdecimal() and 0 <= int(pad) < 16 and lab.mode.currentIndex() != 2:
-            lab.sampler.place(int(pad), index.column())
+            lab.sampler.place(int(pad), column)
             event.acceptProposedAction()
             return
         sound = bytes(event.mimeData().data(SOUND_MIME)).decode(errors="replace")
         if index.isValid() and sound in KIT and lab.mode.currentIndex() != 2:
-            lab.place_sound(sound, index.column())
+            lab.place_sound(sound, column)
             event.acceptProposedAction()
             return
         brick = bytes(event.mimeData().data(BRICK_MIME)).decode(errors="replace")
@@ -333,7 +369,7 @@ class BeatLab(QDialog):
         self.resize(1160, 825)
         layout = QVBoxLayout(self)
         self.mode = QComboBox()
-        self.mode.addItems(["Blocks", "Rhythm bricks", "Piano roll", "Samples / Free Build"])
+        self.mode.addItems(["Blocks", "Rhythm bricks", "Piano roll", "Samples / Free Build", "Arrangement"])
         self.brick = DragList(BRICK_MIME)
         self.brick.addItems(BRICKS)
         self.brick.setCurrentRow(0)
@@ -402,6 +438,20 @@ class BeatLab(QDialog):
         self.search.textChanged.connect(self.filter_library)
         self.table = Steps(self)
         self.table.setAcceptDrops(True)
+        self.takes = DragList(TAKE_MIME)
+        self.takes.addItems(list("ABCDEF"))
+        self.takes.setDragEnabled(True)
+        self.takes.setMaximumWidth(64)
+        self.takes.setAccessibleName("Drag pattern takes to the arrangement")
+        self.takes.hide()
+        self.arrange_snap = QComboBox()
+        self.arrange_snap.addItems(["Step", "Beat", "Bar"])
+        self.arrange_snap.setCurrentText("Bar")
+        self.arrange_options = row(QLabel("Arrange snap"), self.arrange_snap,
+                                   button("Shorter", lambda: self.resize_blocks(-1)),
+                                   button("Longer", lambda: self.resize_blocks(1)))
+        self.arrange_options.hide()
+        layout.addWidget(self.arrange_options)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.ExtendedSelection)
         self.table.setToolTip("Enter / Space: place. Delete: remove. Ctrl+C/V: copy/paste. Ctrl+D: duplicate.")
@@ -419,7 +469,7 @@ class BeatLab(QDialog):
         library_layout.addWidget(self.library)
         library_layout.addWidget(button("Add lane", self.add_voice))
         library_layout.addWidget(button("Audition sound", self.audition_voice))
-        center = row(self.library_panel, self.brick, self.table)
+        center = row(self.library_panel, self.brick, self.takes, self.table)
         center.layout().setStretchFactor(self.table, 1)
         layout.addWidget(center, 1)
         self.waveform = QLabel()
@@ -585,9 +635,59 @@ class BeatLab(QDialog):
         self.studio.prefs.setValue("beatGridWidth", width)
 
     def change_view(self, index):
+        self.takes.setVisible(index == 4)
+        self.arrange_options.setVisible(index == 4)
+        self.table.setDragEnabled(index == 4)
         self.redraw()
         if index == 2:
             self.choose_instrument(index)
+
+    def arrangement_step(self, column):
+        _, division = meter(self.pattern)
+        quantum = {"Step": 1, "Beat": division, "Bar": steps_per_bar(self.pattern)}
+        step = quantum[self.arrange_snap.currentText()]
+        return column // step * step
+
+    def arrange_take(self, slot, column):
+        if slot not in "ABCDEF" or len(slot) != 1:
+            return False
+        if slot == self.pattern.get("active_take", "A"):
+            take = self.pattern
+        else:
+            take = self.pattern.get("takes", {}).get(slot)
+        if not take or not take["hits"]:
+            self.note.setText("Save or record some hits in this take first.")
+            return False
+        width = steps_per_bar(self.pattern)
+        needed = column // width + take["bars"]
+        if needed > 16:
+            self.note.setText("An arrangement can contain up to 16 bars.")
+            return False
+        cells = {}
+        for key, hit in take["hits"].items():
+            lane, position = map(int, key.split(":"))
+            cells[f"{lane}:{position+column}"] = copy.deepcopy(hit)
+        if self.pattern["hits"].keys() & cells.keys():
+            self.note.setText("Move the take to a free position on its lanes.")
+            return False
+        self.remember()
+        self.pattern["bars"] = max(needed, self.pattern["bars"])
+        self.pattern["hits"].update(cells)
+        self.redraw()
+        return True
+
+    def resize_blocks(self, delta):
+        edits = []
+        for (lane, _), hit in self.selected_blocks().items():
+            instrument = self.pattern["lanes"][lane]
+            if instrument.get("voice") in PITCHED or instrument.get("source_bpm"):
+                default = round(instrument["duration"] * instrument["source_bpm"] / 15) if instrument.get("source_bpm") else 4
+                edits.append((hit, max(1, min(64, hit.get("steps", default) + delta))))
+        if edits:
+            self.remember()
+            for hit, steps in edits:
+                hit["steps"] = steps
+            self.redraw()
 
     def choose_instrument(self, _):
         lane = self.lane_picker.currentData()

@@ -705,6 +705,7 @@ class Studio(QMainWindow):
         self.register_ui_extension("Beat Lab", self.showBeatLab, "beatLab")
         self.register_ui_extension("Local Prefabs", self.showPrefabs, "prefabs")
         self.register_ui_extension("Download Media", self.showMedia)
+        self.register_ui_extension("Audio Visualizer", self.showVisualizer, "extensions/visualizer/enabled")
         menu = self.menuBar()
         self.menuActions = {}
         self.checkingUpdate = False
@@ -801,6 +802,7 @@ class Studio(QMainWindow):
             ("Beat Lab", "beatlab", self.showBeatLab),
             ("Align", "beatalign", self.showAlignment),
             ("Downloads", "downloads", self.showMedia),
+            ("Visualizer", "visualizer", self.showVisualizer),
             ("Extensions", "extensions", self.showTools),
             ("Settings", "settings", self.settingsHub),
         ):
@@ -818,6 +820,7 @@ class Studio(QMainWindow):
             control.clicked.connect(lambda checked, fn=action: fn())
             nav.addWidget(control)
         nav.addStretch()
+        self.updateExtensionNavigation()
         rail.findChild(QToolButton, "nav-studio").setChecked(True)
         self.libraryToggle = button("Library", self.toggleLibrary)
         self.libraryToggle.setCheckable(True)
@@ -2331,10 +2334,17 @@ class Studio(QMainWindow):
         return False
 
     def showAlignment(self):
-        if self.showStudio() and len(self.selected()) == 2:
-            self.transitionEditor()
-        else:
-            self.msg.setText("Select two clips to edit their transition.")
+        if not self.showStudio():
+            return
+        try:
+            reference, incoming = self.pair()
+        except ValueError:
+            self.msg.setText("Select two clips to compare in Beat Alignment.")
+            return
+        from ui_alignment import Alignment
+        dialog = Alignment(self, reference, incoming)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
 
     def showLibrary(self):
         if self.switchPage(self.studioPage):
@@ -2423,7 +2433,28 @@ class Studio(QMainWindow):
         ]
         QApplication.instance().quit()
 
+    def updateExtensionNavigation(self):
+        control = self.findChild(QToolButton, "nav-visualizer")
+        enabled = self.prefs.value("extensions/visualizer/enabled", False, type=bool)
+        if control is not None:
+            control.setVisible(enabled)
+        if not enabled and (dialog := self.findChild(QDialog, "audioVisualizer")):
+            dialog.reject()
+
+    def showVisualizer(self):
+        if not self.prefs.value("extensions/visualizer/enabled", False, type=bool):
+            self.msg.setText("Enable Audio Visualizer in Settings → Extensions.")
+            return
+        if self.findChild(QDialog, "audioVisualizer"):
+            return
+        from ui_visualizer import Visualizer
+        dialog = Visualizer(self)
+        dialog.setObjectName("audioVisualizer")
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+
     def showMedia(self):
+        self.manager.tabs.setCurrentIndex(0)
         self.manager.syncExtensionChecks()
         self.manager.show()
         self.manager.raise_()

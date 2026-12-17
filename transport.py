@@ -27,6 +27,7 @@ class Spec(ct.Structure):
 
 class Output:
     def __init__(self):
+        self.monitor = None
         s = self.s = ct.CDLL("libSDL2-2.0.so.0")
         s.SDL_GetError.restype = ct.c_char_p
         s.SDL_QueueAudio.argtypes = [ct.c_uint32, ct.c_char_p, ct.c_uint32]
@@ -51,6 +52,8 @@ class Output:
     def write(self, data):
         if self.s.SDL_QueueAudio(self.id, data, len(data)):
             raise RuntimeError(self.s.SDL_GetError().decode())
+        if self.monitor is not None:
+            self.monitor(data)
 
     def close(self):
         self.s.SDL_CloseAudioDevice(self.id)
