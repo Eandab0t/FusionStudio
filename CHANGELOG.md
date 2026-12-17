@@ -1,3 +1,9 @@
+# 0.1.0-alpha6
+
+- Add the graphite workspace, resizable Studio layout, and categorized settings.
+- Add Beat Lab arrangements, waveform-based Beat Alignment, and an optional audio visualizer with MP4 export.
+- Preserve the production audio engine and the export dialog fixes.
+
 # 0.1.0-alpha3
 
 - Cache rasterized waveform tiles and limit timeline drawing to damaged regions.

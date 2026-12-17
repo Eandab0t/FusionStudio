@@ -8,7 +8,7 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/DEBIAN" "$root/usr/share/fusion-studio" "$root/usr/bin" "$root/usr/share/doc/fusion-studio"
 cat > "$root/DEBIAN/control" <<END
 Package: fusion-studio
-Version: 0.1.0~alpha3
+Version: 0.1.0~alpha6
 Architecture: amd64
 Section: sound
 Priority: optional
@@ -32,4 +32,4 @@ done
 install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"
 install -m644 LICENSE "$root/usr/share/doc/fusion-studio/copyright"
 find "$root" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha3_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha6_amd64.deb

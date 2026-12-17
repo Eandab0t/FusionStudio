@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha3_amd64.deb` from its download folder.
+If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha6_amd64.deb` from its download folder.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
