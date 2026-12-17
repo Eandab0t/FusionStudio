@@ -2987,7 +2987,7 @@ def app():
     stylesheet(a)
     for icon in (
         Path(__file__).with_name("packaging") / "fusion-studio.png",
-        Path("/usr/share/fusion-studio/fusion-studio.png"),
+        Path(__file__).with_name("fusion-studio.png"),
     ):
         if icon.is_file():
             a.setWindowIcon(QIcon(str(icon)))
