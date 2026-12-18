@@ -1,3 +1,9 @@
+# 0.1.0-alpha8 candidate
+
+- Add validated, reusable Beat Lab `.fskit` import/export with content-hash deduplication and editable starter patterns.
+- Add a local builder for user-authorized sample kits; keep supplied recordings and derived packs out of the application package.
+- Preserve the current SDL2/FFmpeg preview path and its existing single-shot live-edit coalescing.
+
 # 0.1.0-alpha7 candidate
 
 - Update the visible playhead on each transport tick, with independent meter pacing.

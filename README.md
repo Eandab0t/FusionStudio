@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha7_amd64.deb` from its download folder.
+If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha8_amd64.deb` from its download folder.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -48,6 +48,10 @@ When an update is available, **Help → Update instructions** opens this README.
 6. Use **Space** to play or pause. Save your `.fusion` project, then export to WAV, MP3, or FLAC. Projects reference source files by path.
 
 **Eco** reduces timeline redraw frequency and limits media workers. **Library** collapses the browser when you need more timeline space.
+
+## Beat Lab sample kits
+
+Beat Lab can import and export portable `.fskit` sample kits. WAV source material is stored once by content hash, and kit metadata carries source attribution and license notes. See [Beat Lab documentation](docs/BEAT_LAB.md) for the format limits and import behavior. The Alpha 8 code contains no third-party or user-provided song recordings.
 
 ## Customize the workspace
 

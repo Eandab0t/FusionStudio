@@ -185,6 +185,10 @@ class Sampler(QWidget):
         grid.setRowStretch(5, 1)
         self.banks = QComboBox()
         self.banks.addItems(["A · Amen Chops", "B · Percussion", "C · Bass & synth", "D · Melodic", "E · Custom"])
+        names = lab.pattern.get("kit_metadata", {}).get("banks", {})
+        for bank, name in names.items():
+            if bank in tuple("ABCDE") and isinstance(name, str):
+                self.banks.setItemText("ABCDE".index(bank), f"{bank} · {name}")
         self.banks.setCurrentIndex("ABCDE".index(self.bank))
         self.banks.currentIndexChanged.connect(self.switch_bank)
         self.keyboard = QCheckBox("Pad keys")
@@ -211,6 +215,11 @@ class Sampler(QWidget):
         self.slots.addItems(list(SLOTS))
         self.slots.currentTextChanged.connect(self.select_pattern)
         self.song = QCheckBox("Chain A–F")
+        self.kit_patterns = []
+        self.kit_pattern = QComboBox()
+        self.kit_pattern.setMinimumContentsLength(14)
+        self.kit_pattern.addItem("No kit patterns")
+        self.kit_pattern.setEnabled(False)
         controls.addWidget(row(button("Play / pause", lab.play_pause), button("Stop", lab.stop_preview),
                                self.record, self.overdub))
         controls.addWidget(row(QLabel("BPM"), button("−", lab.bpm.stepDown), lab.bpm, button("+", lab.bpm.stepUp), button("Tap", lab.tap), QLabel("Bars"), lab.bars,
@@ -226,6 +235,9 @@ class Sampler(QWidget):
                                button("Assign sample…", lambda: self.browse(False)),
                                button("Chop sample…", self.browse_chops), button("Trim pad…", self.trim),
                                button("Prefabs…", lambda: lab.studio.showPrefabs(self))))
+        controls.addWidget(row(button("Import kit…", self.import_kit),
+                               button("Export kit…", self.export_kit), self.kit_pattern,
+                               button("Load pattern", self.load_kit_pattern)))
         self.caption = QLabel()
         controls.addWidget(self.caption)
         self.params = {}
@@ -267,6 +279,115 @@ class Sampler(QWidget):
         self.refresh()
         if self.isVisible():
             self.prepare()
+
+    def import_kit(self):
+        from kitpack import import_kit
+
+        if self.lab.studio.busy:
+            self.lab.note.setText("Finish the active job before importing a kit.")
+            return
+        path = QFileDialog.getOpenFileName(self, "Import Fusion Studio kit", "", "Fusion Studio kits (*.fskit *.zip)")[0]
+        if not path:
+            return
+        destination = Path.home() / ".local/share/fusion-studio/kits"
+        self.lab.run_job(lambda: import_kit(path, destination), self.install_kit)
+
+    def install_kit(self, imported):
+        self.lab.stop_preview()
+        self.lab.remember()
+        for bank, data in imported["banks"].items():
+            self.lab.pattern.setdefault("pad_banks", {})[bank] = data["pads"]
+            self.banks.setItemText("ABCDE".index(bank), f"{bank} · {data['name']}")
+        self.kit_patterns = imported["patterns"]
+        self.kit_pattern.clear()
+        if self.kit_patterns:
+            self.kit_pattern.addItems(item["name"] for item in self.kit_patterns)
+            self.kit_pattern.setEnabled(True)
+        else:
+            self.kit_pattern.addItem("No kit patterns")
+            self.kit_pattern.setEnabled(False)
+        metadata = self.lab.pattern.setdefault("kit_metadata", {})
+        metadata["last_import"] = imported["kit"]
+        metadata["banks"] = {bank: data["name"] for bank, data in imported["banks"].items()}
+        self.lab.redraw()
+        self.refresh()
+        self.lab.note.setText(f"Loaded kit: {imported['kit']['name']}")
+        QTimer.singleShot(0, self.prepare)
+
+    def load_kit_pattern(self):
+        index = self.kit_pattern.currentIndex()
+        if not self.kit_patterns or not 0 <= index < len(self.kit_patterns):
+            return
+        pattern = self.kit_patterns[index]
+        bank = pattern["bank"]
+        pads = self.lab.pattern.get("pad_banks", {}).get(bank, {})
+        numbers = sorted({event["pad"] for event in pattern["events"]})
+        if not numbers or any(str(number) not in pads for number in numbers):
+            self.lab.note.setText("This pattern refers to pads that are not loaded.")
+            return
+        self.lab.stop_preview()
+        lanes = [{**pads[str(number)], "pad_id": f"{bank}:{number}"} for number in numbers]
+        lane_for_pad = {number: i for i, number in enumerate(numbers)}
+        hits = {f"{lane_for_pad[event['pad']]}:{event['step']}":
+                {"velocity": event["velocity"], "reverse": event.get("reverse", False)}
+                for event in pattern["events"]}
+        self.lab.remember()
+        self.bank = bank
+        self.banks.blockSignals(True)
+        self.banks.setCurrentIndex("ABCDE".index(bank))
+        self.banks.blockSignals(False)
+        self.lab.pattern.update(name=pattern["name"], bpm=round(pattern["bpm"]),
+                                bars=pattern["bars"], swing=0, meter="4/4",
+                                lanes=lanes, hits=hits, active_bank=bank)
+        self.lab.redraw()
+        self.refresh()
+        self.lab.note.setText(f"Loaded Beat Lab pattern: {pattern['name']}")
+
+    def export_kit(self):
+        from kitpack import export_kit
+
+        if self.lab.studio.busy:
+            self.lab.note.setText("Finish the active job before exporting a kit.")
+            return
+        banks = {}
+        for bank, pads in self.lab.pattern.get("pad_banks", {}).items():
+            if pads:
+                banks[bank] = {"name": f"Bank {bank}", "pads": pads}
+        if not banks:
+            self.lab.note.setText("Assign audio to pads before exporting a kit.")
+            return
+        metadata = self.lab.studio.dialog("Kit details", [
+            ("Kit name", "Beat Lab kit"), ("Creator", ""),
+            ("Description", ""), ("Source attribution", ""), ("License", ""),
+        ])
+        if metadata is None:
+            return
+        filename = QFileDialog.getSaveFileName(self, "Export sample kit", "fusion-studio-kit.fskit",
+                                                "Fusion Studio kit (*.fskit)")[0]
+        if not filename:
+            return
+        kit = dict(zip(("name", "creator", "description", "source_attribution", "license"), metadata))
+        patterns = self.export_patterns()
+        self.lab.run_job(lambda: export_kit(filename, kit, banks, patterns),
+                         lambda result: self.lab.note.setText(f"Exported reusable kit: {result.name}"))
+
+    def export_patterns(self):
+        pattern = self.lab.pattern
+        pads = {}
+        for index, lane in enumerate(pattern.get("lanes", [])):
+            bank, _, number = lane.get("pad_id", "").partition(":")
+            if bank in "ABCDE" and number.isdigit() and 0 <= int(number) < 16:
+                pads[index] = int(number)
+        events = []
+        for key, hit in pattern.get("hits", {}).items():
+            lane, step = map(int, key.split(":"))
+            if lane in pads:
+                events.append({"pad": pads[lane], "step": step,
+                               "velocity": float(hit.get("velocity", 1)),
+                               "reverse": bool(hit.get("reverse", False))})
+        return ([{"name": pattern.get("name", "Pattern"), "bpm": pattern["bpm"],
+                  "bars": pattern["bars"], "bank": self.bank, "events": events}]
+                if events else [])
 
     def key_for(self, number):
         return self.lab.pattern.get("pad_keys", {}).get(str(number), KEYS[ORDER.index(number)])

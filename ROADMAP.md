@@ -22,6 +22,7 @@ Alpha 2 delivers the media manager, opt-in verified backend, queue and offline c
 
 - [x] Optional native Qt workspace with project-backed patterns and shared Brick Build / Free Build steps.
 - [x] Equal and transient-assisted break slicing, source overview, manual boundary correction, and row audition.
+- [x] Portable ZIP kit import/export with safe path validation, sample deduplication, metadata, and optional editable pad-event patterns.
 - [x] Original synthesized presets, swing, per-hit velocity/pitch/reverse, undo, loop preview, WAV output, and linked timeline insertion.
 - [ ] Custom bricks and kits, deeper editing (triplets, microtiming, ratchets, and selection tools), and waveform marker handles.
 - [ ] Low-latency drum pads, focus-scoped remapping, performance recording, and touch testing.

@@ -47,6 +47,12 @@ Use **Pad keys** to enable the displayed 4×4 keyboard map. Enter toggles Record
 
 Record captures hits against a 1/16, 1/8 or 1/4 grid, or retains fractional timing with quantization off. Overdub loops a snapshot of the current pattern as backing and adds new hits to the take. A–F takes share the kit and the tempo. **Chain A–F** plays and exports nonempty takes in order, up to 16 bars total. The sampler is collapsible to make room for the grid and piano roll.
 
+### Portable sample kits
+
+Use **Import kit** to load a `.fskit` ZIP into the existing pad banks, then choose one of its starter patterns and select **Load pattern**. **Export kit** writes assigned banks and the active pad-based pattern. WAV sources are stored once per content hash, so pads sharing a source do not duplicate it. Kit metadata includes creator, description, source attribution and license; pads retain category, original tempo and source-slice boundaries.
+
+Import validates archive paths and sample references before extracting anything. It rejects traversal, links, oversized entries, malformed pattern data and missing WAV members. Samples are placed under `~/.local/share/fusion-studio/kits` with content-hash filenames; the input archive and original audio remain unchanged. The format is documented in `kit.json` and implemented by `kitpack.py`.
+
 ### Amen source and accuracy
 
 BAP Studio credits a four-bar, 140 BPM recording attributed to gowers. Freesound lists [140 Bpm Amen Break Original (Processed)](https://freesound.org/people/gowers/sounds/202537/) as CC0 and offers the full WAV after sign-in. A CC0 label on an upload does not establish rights to audio the uploader did not own. The project ships no Winstons audio, BAP Studio downloads, or replacement drums in Bank A.

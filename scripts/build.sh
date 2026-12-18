@@ -8,7 +8,7 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/DEBIAN" "$root/usr/share/fusion-studio" "$root/usr/bin" "$root/usr/share/doc/fusion-studio"
 cat > "$root/DEBIAN/control" <<END
 Package: fusion-studio
-Version: 0.1.0~alpha7
+Version: 0.1.0~alpha8
 Architecture: amd64
 Section: sound
 Priority: optional
@@ -18,7 +18,7 @@ Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
 END
-install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py beatlab.py updates.py jobs.py transport.py acquisition.py manager.py ui_design.py ui_alignment.py ui_smart_sync.py ui_visualizer.py ui_settings.py fusion.py "$root/usr/share/fusion-studio/"
+install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py kitpack.py beatlab.py updates.py jobs.py transport.py acquisition.py manager.py ui_design.py ui_alignment.py ui_smart_sync.py ui_visualizer.py ui_settings.py fusion.py "$root/usr/share/fusion-studio/"
 install -Dm644 scripts/diagnostics.py "$root/usr/share/fusion-studio/scripts/diagnostics.py"
 revision=$(git rev-parse --verify HEAD 2>/dev/null || true)
 printf '%s\n' "$revision" > "$root/usr/share/fusion-studio/build-revision"
@@ -32,4 +32,4 @@ done
 install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"
 install -m644 LICENSE "$root/usr/share/doc/fusion-studio/copyright"
 find "$root" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha7_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha8_amd64.deb

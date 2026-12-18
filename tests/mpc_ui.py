@@ -124,4 +124,16 @@ studio.load(str(project))
 ready()
 pattern = studio.d["beat_patterns"][studio.d["clips"][-1]["beat_pattern"]]
 assert len(pattern["pad_banks"]["A"]) == 16 and pattern["takes"]["B"]["hits"]
+from kitpack import export_kit, import_kit
+kit_file = Path(profile.name) / "reusable.fskit"
+export_kit(kit_file, {"name": "UI round trip", "creator": "Test"},
+           {"A": {"name": "Fixture", "pads": pattern["pad_banks"]["A"]}},
+           [{"name": "Starter", "bank": "A", "bpm": 165, "bars": 1,
+             "events": [{"pad": 8, "step": 0, "velocity": 1.0}]}])
+pads.install_kit(import_kit(kit_file, Path(profile.name) / "kits"))
+assert pads.kit_pattern.isEnabled() and pads.kit_pattern.currentText() == "Starter"
+pads.load_kit_pattern()
+ready()
+assert dialog.pattern["hits"] and dialog.pattern["bpm"] == 165
+print("Portable kit UI: import, bank installation and editable starter pattern passed")
 print("MPC sampler: imported 16 pads, drag/drop, recording, focus guards, BPM, banks, chords, timeline, and reopen passed")
