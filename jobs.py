@@ -1,4 +1,4 @@
-import errno, shutil
+import errno, shutil, struct
 import os, subprocess as sp, tempfile, threading
 from pathlib import Path
 from engine import CACHE, fingerprint, uid
@@ -90,7 +90,17 @@ def export(path, args, options, total, cancel, report):
     return []
 
 
-def separate(path, mode, quality, cancel, report):
+STEM_QUALITIES = ("Fast", "Balanced", "High")
+STEM_NAMES = ("vocals", "drums", "bass", "other")
+STEM_PICKS = {
+    "Vocals": ("vocals",),
+    "Instrumental": ("instrumental",),
+    "Both": ("vocals", "instrumental"),
+    "Four stems": STEM_NAMES,
+}
+
+
+def _separator_config():
     repo = Path.home() / ".local/share/fusion-studio/models"
     exe = repo.parent / "venv/bin/demucs"
     from acquisition import MODEL_NAME, STEMS
@@ -119,87 +129,157 @@ with torch.serialization.safe_globals([
     main()
 """,
         ]
-    # Scope results to the selected model configuration and separation pipeline.
     config = repo / "htdemucs.yaml"
     model = fingerprint(config)[:16] if config.is_file() else ""
     weights = repo / MODEL_NAME
     if weights.is_file():
         model += "-" + fingerprint(weights)[:16]
+    return repo, exe, cmd, model
+
+
+def _stem_candidates(path, quality, model=None):
+    if model is None:
+        _, _, _, model = _separator_config()
     source_cache = CACHE / "stems" / fingerprint(path)
     target = source_cache / ("htdemucs-v1-" + model) / quality
-    names = ["vocals", "drums", "bass", "other"]
-    picks = {
-        "Vocals": ["vocals"],
-        "Instrumental": ["instrumental"],
-        "Both": ["vocals", "instrumental"],
-        "Four stems": names,
-    }[mode]
-    required = (*names, "instrumental")
-    def valid_entry(directory):
-        try:
-            return all((directory / (name + ".wav")).stat().st_size > 44 for name in required)
-        except OSError:
-            return False
-
-    siblings = sorted(target.parent.glob(quality + "-repair-*"))
-    candidates = [target, *siblings]
+    candidates = [target, *sorted(target.parent.glob(quality + "-repair-*"))]
     if not model:
         candidates += sorted(source_cache.glob(f"htdemucs-v1-*/{quality}"))
-    hit = next((candidate for candidate in candidates if valid_entry(candidate)), None)
-    valid = hit is not None
-    if valid:
-        target = hit
-    if valid:
-        report("Cached stems found — reused successfully.")
-    else:
-        if not exe.exists() or not (repo / "htdemucs.yaml").exists():
-            raise ValueError(
-                f"Open File → Addons to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
-            )
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=target.parent) as d:
-            report("Separating on CPU • " + quality)
-            run(
-                [
-                    "env",
-                    "OMP_NUM_THREADS=2",
-                    "MKL_NUM_THREADS=2",
-                    *cmd,
-                    "--repo",
-                    str(repo),
-                    "-n",
-                    "htdemucs",
-                    "-d",
-                    "cpu",
-                    "--shifts",
-                    {"Fast": "0", "Balanced": "1", "High": "3"}[quality],
-                    "-o",
-                    d,
-                    str(path),
-                ],
-                cancel,
-                report,
-            )
-            folder = next(Path(d).glob("htdemucs/*"))
-            if not all((folder / (n + ".wav")).is_file() for n in names):
-                raise ValueError("Incomplete stem output")
-            from engine import FF
+    return target, candidates
 
-            run(
-                FF
-                + sum([["-i", str(folder / (n + ".wav"))] for n in names[1:]], [])
-                + [
-                    "-filter_complex",
-                    "amix=inputs=3:normalize=0",
-                    "-c:a",
-                    "pcm_f32le",
-                    str(folder / "instrumental.wav"),
-                ],
-                cancel,
-                report,
+
+def _valid_stem(path):
+    try:
+        size = path.stat().st_size
+        if size <= 44:
+            return False
+        with path.open("rb") as stream:
+            header = stream.read(12)
+            if len(header) != 12 or header[:4] != b"RIFF" or header[8:] != b"WAVE":
+                return False
+            fmt = None
+            data_size = 0
+            while stream.tell() + 8 <= min(size, 65536):
+                chunk = stream.read(8)
+                if len(chunk) != 8:
+                    break
+                kind, length = chunk[:4], struct.unpack("<I", chunk[4:])[0]
+                if length > size - stream.tell():
+                    return False
+                if kind == b"fmt " and 16 <= length <= 64:
+                    fmt = stream.read(length)
+                elif kind == b"data":
+                    data_size = length
+                    break
+                else:
+                    stream.seek(length + (length & 1), 1)
+            if not fmt or len(fmt) < 16 or not data_size:
+                return False
+            format_code, channels, rate, byte_rate, align, bits = struct.unpack("<HHIIHH", fmt[:16])
+            return (
+                format_code in (1, 3, 0xFFFE)
+                and channels in (1, 2)
+                and 8000 <= rate <= 384000
+                and bits in (8, 16, 24, 32, 64)
+                and align == channels * ((bits + 7) // 8)
+                and byte_rate == rate * align
+                and data_size >= align
             )
-            if target.exists():
-                # Preserve any old paths used by projects. A repaired result gets a sibling.
-                target = target.with_name(quality + "-repair-" + uid())
-            folder.rename(target)
-    return [str(target / (n + ".wav")) for n in picks]
+    except (OSError, struct.error, ValueError):
+        return False
+
+
+def _cached_outputs(candidates, outputs):
+    """Return the single best matching cache directory and readable outputs."""
+    best, present = None, {}
+    for directory in candidates:
+        found = {
+            name: directory / (name + ".wav")
+            for name in outputs
+            if _valid_stem(directory / (name + ".wav"))
+        }
+        if len(found) > len(present):
+            best, present = directory, found
+        if len(found) == len(outputs):
+            return directory, found
+    return best, present
+
+
+def stem_cache_status(path, mode):
+    """Inspect source/model/quality-compatible outputs. Call from a worker thread."""
+    outputs = STEM_PICKS[mode]
+    result = {}
+    _, _, _, model = _separator_config()
+    for quality in STEM_QUALITIES:
+        _, candidates = _stem_candidates(path, quality, model)
+        _, found = _cached_outputs(candidates, outputs)
+        result[quality] = "cached" if len(found) == len(outputs) else (
+            "partial" if found else "none"
+        )
+    return result
+
+
+def separate(path, mode, quality, cancel, report, reuse_cache=True):
+    if quality not in STEM_QUALITIES or mode not in STEM_PICKS:
+        raise ValueError("Unknown stem separation settings.")
+    repo, exe, cmd, _ = _separator_config()
+    target, candidates = _stem_candidates(path, quality, _)
+    names = STEM_NAMES
+    picks = STEM_PICKS[mode]
+    _, cached = _cached_outputs(candidates, picks) if reuse_cache else (None, {})
+    if cached and len(cached) == len(picks):
+        report("Cached stems found — reused successfully.")
+        return [str(cached[name]) for name in picks]
+    if cached:
+        report(f"Reusing {len(cached)} cached output(s); separating the missing result(s).")
+    if not exe.exists() or not (repo / "htdemucs.yaml").exists():
+        raise ValueError(
+            f"Open File → Addons to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as d:
+        report("Separating on CPU • " + quality)
+        run(
+            [
+                "env",
+                "OMP_NUM_THREADS=2",
+                "MKL_NUM_THREADS=2",
+                *cmd,
+                "--repo",
+                str(repo),
+                "-n",
+                "htdemucs",
+                "-d",
+                "cpu",
+                "--shifts",
+                {"Fast": "0", "Balanced": "1", "High": "3"}[quality],
+                "-o",
+                d,
+                str(path),
+            ],
+            cancel,
+            report,
+        )
+        folder = next(Path(d).glob("htdemucs/*"))
+        if not all((folder / (n + ".wav")).is_file() for n in names):
+            raise ValueError("Incomplete stem output")
+        from engine import FF
+
+        run(
+            FF
+            + sum([["-i", str(folder / (n + ".wav"))] for n in names[1:]], [])
+            + [
+                "-filter_complex",
+                "amix=inputs=3:normalize=0",
+                "-c:a",
+                "pcm_f32le",
+                str(folder / "instrumental.wav"),
+            ],
+            cancel,
+            report,
+        )
+        if target.exists():
+            # Preserve any old paths used by projects. A repair gets a sibling.
+            target = target.with_name(quality + "-repair-" + uid())
+        folder.rename(target)
+    return [str(cached[name] if name in cached else target / (name + ".wav")) for name in picks]
