@@ -157,7 +157,7 @@ class Visualizer(QDialog):
             button.clicked.connect(lambda checked, fn=callback: fn())
             actions.addWidget(button)
         root.addLayout(actions)
-        self.status = QLabel("Video export uses FFmpeg's linear spectrum or waveform.")
+        self.status = QLabel("MP4 export uses FFmpeg’s linear spectrum or waveform and the selected color. Other controls apply to preview only.")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
         self.timer = QTimer(self, interval=100)

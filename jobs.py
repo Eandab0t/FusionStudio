@@ -154,7 +154,7 @@ with torch.serialization.safe_globals([
     else:
         if not exe.exists() or not (repo / "htdemucs.yaml").exists():
             raise ValueError(
-                f"Open File → Extensions to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
+                f"Open File → Addons to install Demucs, or configure it in {exe.parent.parent} and supply trusted htdemucs weights in {repo}. See README. Nothing downloaded."
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as d:

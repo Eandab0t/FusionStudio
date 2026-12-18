@@ -49,6 +49,7 @@ if capture:
         suffix = "" if window.devicePixelRatioF() == 1 else "-scaled"
         assert window.grab().save(str(Path(capture) / f"FusionStudio-V2-{width}x{height}{suffix}.png"))
 window.sel = {item["id"] for item in window.d["clips"]}
+window.setAddonEnabled("beatalign", True)
 window.findChild(QToolButton, "nav-beatalign").click()
 dialog = window.findChild(Alignment)
 assert dialog and dialog.waveform.isVisible()

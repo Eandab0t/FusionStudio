@@ -69,14 +69,14 @@ def failure_advice(error):
         (("unsupported", "no audio stream"),
          "Unsupported media", "Choose a supported individual item or import a local file."),
         (("unavailable", "404", "removed"), "Media unavailable", "Check that the original item is still available."),
-        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Extensions."),
+        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Addons."),
         (("install verified downloader", "extract", "update yt-dlp"),
-         "Downloader needs attention", "Check or repair the verified downloader in Extensions."),
+         "Downloader needs attention", "Check or repair the verified downloader in Addons."),
     )
     if isinstance(error, InterruptedError):
         return "Cancelled", "Choose Retry to restart the job."
     return next(((title, action) for words, title, action in cases if any(w in detail for w in words)),
-                ("Media job failed", "Check the input, output folder, and Extensions status before retrying."))
+                ("Media job failed", "Check the input, output folder, and Addons status before retrying."))
 
 
 class Worker(QRunnable):
@@ -146,7 +146,16 @@ class Manager(QDialog):
 
         dl = page("Download Media")
         local = page("Convert local files")
-        tools = page("Extensions")
+        self.addons = QDialog(self.w)
+        self.addons.setWindowTitle("Addon Manager")
+        self.addons.resize(600, 530)
+        addons_layout = QVBoxLayout(self.addons)
+        addon_scroll = QScrollArea()
+        addon_scroll.setWidgetResizable(True)
+        addon_panel = QWidget()
+        tools = QVBoxLayout(addon_panel)
+        addon_scroll.setWidget(addon_panel)
+        addons_layout.addWidget(addon_scroll)
         self.urls = QPlainTextEdit()
         self.urls.setPlaceholderText(
             "One permitted HTTP(S) media URL per line • individual items only"
@@ -211,16 +220,25 @@ class Manager(QDialog):
                 ),
             )
         )
-        beats = self.beats = QCheckBox("Enable Beat Lab")
-        beats.setChecked(self.w.prefs.value("beatLab", False, type=bool))
-        beats.toggled.connect(lambda enabled: self.w.prefs.setValue("beatLab", enabled))
-        tools.addWidget(beats)
-        prefabs = self.prefabs = QCheckBox("Enable local Prefabs library")
-        prefabs.setChecked(self.w.prefs.value("prefabs", False, type=bool))
-        prefabs.toggled.connect(lambda enabled: self.w.prefs.setValue("prefabs", enabled))
-        tools.addWidget(prefabs)
+        search = QLineEdit()
+        search.setPlaceholderText("Find an addon")
+        tools.addWidget(search)
+        self.addon_checks = {}
+        self.addon_rows = {}
+        for key, (name, open_view, _) in self.w.ui_extensions.items():
+            check = QCheckBox(name)
+            check.toggled.connect(lambda enabled, key=key: self.toggleAddon(key, enabled))
+            self.addon_checks[key] = check
+            view = btn("Open", open_view)
+            view.setAccessibleName("Open " + name)
+            group = QWidget()
+            group.setLayout(row(check, view))
+            self.addon_rows[key] = (group, view)
+            tools.addWidget(group)
+        search.textChanged.connect(self.filterAddons)
+        tools.addWidget(btn("Show job progress", self.show))
         tools.addWidget(btn("Restart Fusion Studio", self.w.restart))
-        tabs.currentChanged.connect(lambda i: self.versions() if i == 2 else None)
+        tools.addStretch()
         self.kind = combo("Audio only", "Video + audio")
         self.fmt = combo(*backend.AUDIO)
         self.kind.currentIndexChanged.connect(self.switch)
@@ -362,9 +380,27 @@ class Manager(QDialog):
         )
         self.versionsReady.emit("   /   ".join(statuses))
 
-    def syncExtensionChecks(self):
-        self.beats.setChecked(self.w.prefs.value("beatLab", False, type=bool))
-        self.prefabs.setChecked(self.w.prefs.value("prefabs", False, type=bool))
+    def filterAddons(self, query):
+        for key, (group, _) in self.addon_rows.items():
+            group.setVisible(query.strip().casefold() in self.addon_checks[key].text().casefold())
+
+    def toggleAddon(self, key, enabled):
+        self.w.setAddonEnabled(key, enabled)
+        self.refreshAddonChecks()
+
+    def refreshAddonChecks(self):
+        for key, check in self.addon_checks.items():
+            with QSignalBlocker(check):
+                check.setChecked(self.w.addonEnabled(key))
+            installed = self.w.addonInstalled(key)
+            check.setEnabled(installed)
+            self.addon_rows[key][1].setEnabled(installed and check.isChecked())
+
+    def showAddons(self):
+        self.refreshAddonChecks()
+        self.addons.show()
+        self.addons.raise_()
+        self.versions()
 
     def install(self):
         if self.active() or self.w.busy:
@@ -385,7 +421,7 @@ class Manager(QDialog):
             "remove-media": "Remove the optional downloader? Existing media stays on disk. Fusion Studio restarts when finished.",
         }
         if self.w.ask(prompts[kind]):
-            self.submit(kind, "Extensions")
+            self.submit(kind, "Addons")
 
     def switch(self, i):
         self.fmt.clear()
@@ -409,7 +445,7 @@ class Manager(QDialog):
         self.stream.addItem("Automatic stream")
         self.pic.clear()
         self.summary.setText(
-            "Get details for a single link. Use Tools to install the optional downloader."
+            "Get details for a single link. Use Addons to install the optional downloader."
             if not backend.WHEEL.is_file()
             else "Get details for a single link or queue multiple URLs."
         )
@@ -425,7 +461,7 @@ class Manager(QDialog):
         if not urls:
             raise ValueError("Paste at least one URL.")
         if not backend.installed():
-            raise ValueError("Open Tools and install the verified downloader.")
+            raise ValueError("Open Addons and install the verified downloader.")
         return urls
 
     def details(self):
@@ -596,7 +632,7 @@ class Manager(QDialog):
             if not self.active() and not self.w.busy:
                 QMessageBox.information(
                     self,
-                    "Extensions",
+                    "Addons",
                     message + " Fusion Studio will now reopen your project.",
                 )
                 self.w.restart()
@@ -697,7 +733,7 @@ class Manager(QDialog):
         box = QMessageBox(QMessageBox.Warning, "Media diagnostics", title, QMessageBox.Close, self)
         box.setInformativeText(action)
         retry = box.addButton("Retry", QMessageBox.ActionRole)
-        repair = box.addButton("Extensions", QMessageBox.ActionRole)
+        repair = box.addButton("Addons", QMessageBox.ActionRole)
         copy = box.addButton("Copy diagnostics", QMessageBox.ActionRole)
         save = box.addButton("Save diagnostics…", QMessageBox.ActionRole)
         # Provider verification, sign-in, and other remedies above are self-serve.
@@ -710,7 +746,7 @@ class Manager(QDialog):
         if selected is retry:
             self.retry()
         elif selected is repair:
-            self.tabs.setCurrentIndex(2)
+            self.showAddons()
         elif selected is copy:
             QApplication.clipboard().setText(safe)
         elif selected is save:

@@ -5,8 +5,8 @@ from pathlib import Path
 from PyQt5.QtCore import QSignalBlocker, Qt
 from PyQt5.QtGui import QIcon, QImageReader
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QSpinBox, QTabWidget, QWidget,
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QLabel, QLineEdit,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QWidget,
 )
 
 
@@ -44,10 +44,16 @@ def read_theme(filename):
     return accent, icon
 
 
-class SettingsPages(QTabWidget):
+class SettingsPages(QScrollArea):
     def __init__(self, studio):
         super().__init__(studio)
         self.studio = studio
+        self.setWidgetResizable(True)
+        panel = QWidget()
+        self.sections = QGridLayout(panel)
+        self.groups = []
+        self.columns = 0
+        self.setWidget(panel)
         display = self.page("Appearance")
         size = QSpinBox()
         size.setRange(8, 14)
@@ -75,53 +81,53 @@ class SettingsPages(QTabWidget):
         layouts.setCurrentText(studio.prefs.value("layout", "Studio"))
         layouts.currentTextChanged.connect(studio.applyLayout)
         workspace.addRow("Layout", layouts)
+        self.action(workspace, "Reset UI Layout", studio.resetLayout)
         self.action(workspace, "Manage layouts…", studio.layoutChooser)
-        self.action(workspace, "Edit keyboard shortcuts…", studio.shortcuts)
 
         performance = self.page("Performance")
-        profiles = QComboBox()
+        profiles = self.profiles = QComboBox()
         profiles.addItems(["Battery Saver", "Balanced", "High Quality"])
         profiles.setCurrentText(studio.prefs.value("performanceProfile", "Balanced"))
         profiles.currentTextChanged.connect(
             lambda value: self.setting("performanceProfile", value,
                                        lambda: studio.applyPerformance(value)))
         performance.addRow("Preview profile", profiles)
+        storage = self.page("Storage and cache")
         cache = QSpinBox()
         cache.setRange(0, 32768)
         cache.setSuffix(" MiB")
         cache.setValue(studio.prefs.value("analysisCacheMiB", 2048, type=int))
         cache.editingFinished.connect(lambda: studio.setCacheLimit(cache.value()))
-        performance.addRow("Analysis cache", cache)
+        storage.addRow("Analysis cache", cache)
 
-        extensions = self.page("Extensions")
-        self.extension_checks = {}
-        for name, (open_view, preference) in studio.ui_extensions.items():
-            if preference:
-                toggle = QCheckBox(name)
-                toggle.setChecked(studio.prefs.value(preference, False, type=bool))
-                toggle.toggled.connect(
-                    lambda on, key=preference: self.setting(key, on, studio.updateExtensionNavigation)
-                )
-                self.extension_checks[preference] = toggle
-                extensions.addRow(toggle)
-            self.action(extensions, f"Open {name}", open_view)
-        self.action(extensions, "Manage downloader and stem separator", studio.showTools)
-
-        support = self.page("Support")
+        keyboard = self.page("Keyboard")
+        self.action(keyboard, "Edit keyboard shortcuts…", studio.shortcuts)
+        support = self.page("Diagnostics and updates")
         self.action(support, "Open diagnostics", studio.showDiagnostics)
         self.action(support, "Check for updates", lambda: studio.checkUpdate(manual=True))
+        self.columns = 0
+        self.reflow()
         self.update_theme_label()
 
-    def refresh_extensions(self):
-        for key, toggle in self.extension_checks.items():
-            blocker = QSignalBlocker(toggle)
-            toggle.setChecked(self.studio.prefs.value(key, False, type=bool))
-            del blocker
-
     def page(self, label):
-        panel = QWidget()
-        self.addTab(panel, label)
-        return QFormLayout(panel)
+        section = QGroupBox(label)
+        self.groups.append(section)
+        return QFormLayout(section)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.reflow()
+
+    def reflow(self):
+        columns = 2 if self.viewport().width() >= 900 else 1
+        if self.columns == columns:
+            return
+        self.columns = columns
+        for row in range(len(self.groups) + 1):
+            self.sections.setRowStretch(row, 0)
+        for index, section in enumerate(self.groups):
+            self.sections.addWidget(section, index // columns, index % columns, Qt.AlignTop)
+        self.sections.setRowStretch((len(self.groups) + columns - 1) // columns, 1)
 
     def action(self, page, label, callback):
         control = QPushButton(label)

@@ -21,7 +21,7 @@ assert studio.manager.slots.value() == 1
 studio.applyPerformance("Balanced")
 assert studio.manager.slots.value() == 2
 studio.applyPerformance("High Quality")
-assert studio.timer.interval() == 15
+assert studio.timer.interval() == 16
 lab = BeatLab(studio, new_pattern(165), button, row, spin)
 lab.toggle_hit(0, 0)
 lab.jam()

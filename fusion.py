@@ -702,10 +702,13 @@ class Studio(QMainWindow):
         self._manager = None
         self.prefabsWindow = None
         self.ui_extensions = {}
-        self.register_ui_extension("Beat Lab", self.showBeatLab, "beatLab")
-        self.register_ui_extension("Local Prefabs", self.showPrefabs, "prefabs")
-        self.register_ui_extension("Download Media", self.showMedia)
-        self.register_ui_extension("Audio Visualizer", self.showVisualizer, "extensions/visualizer/enabled")
+        self.register_ui_extension("beatlab", "Beat Lab", self.showBeatLab, "beatLab")
+        self.register_ui_extension("beatalign", "Beat Alignment", self.showAlignment)
+        self.register_ui_extension("smartsync", "Smart Sync", self.showSmartSync)
+        self.register_ui_extension("downloads", "Media Downloader", self.showMedia)
+        self.register_ui_extension("visualizer", "Audio Visualizer", self.showVisualizer,
+                                   "extensions/visualizer/enabled")
+        self.register_ui_extension("prefabs", "Prefabs", self.showPrefabs, "prefabs")
         menu = self.menuBar()
         self.menuActions = {}
         self.checkingUpdate = False
@@ -719,7 +722,7 @@ class Studio(QMainWindow):
                     ("Save as…", lambda: self.save(True)),
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
-                    ("Extensions…", self.showTools),
+                    ("Addons…", self.showTools),
                     ("Beat Lab…", self.showBeatLab),
                     ("Prefabs…", self.showPrefabs),
                     ("Export…", self.export),
@@ -799,22 +802,19 @@ class Studio(QMainWindow):
         for label, key, action in (
             ("Studio", "studio", self.showStudio),
             ("Library", "library", self.showLibrary),
-            ("Beat Lab", "beatlab", self.showBeatLab),
-            ("Align", "beatalign", self.showAlignment),
-            ("Downloads", "downloads", self.showMedia),
-            ("Visualizer", "visualizer", self.showVisualizer),
-            ("Extensions", "extensions", self.showTools),
             ("Settings", "settings", self.settingsHub),
+            ("Addons", "extensions", self.showTools),
+            *((name, key, action) for key, (name, action, _) in self.ui_extensions.items()),
         ):
             control = QToolButton()
             control.setObjectName("nav-" + key)
-            control.setText({"Downloads": "Media", "Extensions": "Add-ons"}.get(label, label))
+            control.setText({"downloads": "Media", "beatalign": "Align", "visualizer": "Visualize", "smartsync": "Sync"}.get(key, label))
             control.setAccessibleName(label)
             control.setToolTip(label)
-            control.setIcon(icon(key))
+            control.setIcon(icon({"prefabs": "library", "smartsync": "beatalign"}.get(key, key)))
             control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            if key not in ("downloads", "extensions", "visualizer", "beatalign"):
+            if key in ("studio", "library", "settings", "beatlab"):
                 control.setCheckable(True)
                 self.navigation.addButton(control)
             control.clicked.connect(lambda checked, fn=action: fn())
@@ -850,7 +850,7 @@ class Studio(QMainWindow):
         self.ecoToggle.setToolTip(
             "One media worker, 10 Hz timeline and simplified peaks"
         )
-        self.ecoToggle.toggled.connect(self.setEco)
+        self.ecoToggle.toggled.connect(lambda on: self.applyPerformance("Battery Saver" if on else "Balanced"))
         bar.addWidget(self.ecoToggle)
         export = button("Export…", self.export)
         export.setObjectName("action-export")
@@ -1025,12 +1025,18 @@ class Studio(QMainWindow):
         self.reloadTimer.timeout.connect(self.refreshAudio)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(20)
-        self.redraw = 0
+        self.next_meter = 0
         self.updateClock()
         self.refresh()
         self.applyLayout(self.prefs.value("layout", "Studio"))
         if self.prefs.contains("v2Panels"):
-            library, inspector, left, right = self.preference("v2Panels", [True, True, 220, 270])
+            panels = self.preference("v2Panels", [])
+            if (not isinstance(panels, list) or len(panels) != 4
+                    or any(type(flag) is not bool for flag in panels[:2])
+                    or any(type(width) is not int for width in panels[2:])):
+                panels = [True, True, 220, 270]
+            library, inspector, left, right = panels
+            left, right = max(180, min(320, left)), max(180, min(350, right))
             self.libraryToggle.setChecked(library)
             self.toggleLibrary()
             self.inspectorToggle.setChecked(inspector)
@@ -1360,7 +1366,7 @@ class Studio(QMainWindow):
 
     def appearanceSettings(self):
         self.settingsHub()
-        self.settingsPage.setCurrentIndex(0)
+        self.settingsPage.verticalScrollBar().setValue(0)
 
     def automaticUpdates(self):
         enabled = self.menuActions["Check for updates automatically"].isChecked()
@@ -1408,12 +1414,34 @@ class Studio(QMainWindow):
         self.diagnostics_dialog.show()
         self.diagnostics_dialog.raise_()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if QApplication.platformName() != "offscreen" and not getattr(self, "screenWatch", False):
+            self.screenWatch = True
+            self.fitScreen()
+            self.windowHandle().screenChanged.connect(self.fitScreen)
+
+    def resetLayout(self):
+        self.prefs.remove("v2Panels")
+        self.applyLayout("Studio")
+        self.fitScreen()
+
+    def fitScreen(self):
+        screen = self.screen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        self.resize(min(self.width(), area.width()), min(self.height(), area.height()))
+        frame = self.frameGeometry()
+        if not area.contains(frame):
+            self.move(max(area.left(), min(frame.left(), area.right() - frame.width() + 1)),
+                      max(area.top(), min(frame.top(), area.bottom() - frame.height() + 1)))
+
     def settingsHub(self):
         if self.settingsPage is None:
             from ui_settings import SettingsPages
             self.settingsPage = SettingsPages(self)
             self.pages.addWidget(self.settingsPage)
-        self.settingsPage.refresh_extensions()
         self.switchPage(self.settingsPage)
 
     def setCacheLimit(self, size):
@@ -1425,8 +1453,18 @@ class Studio(QMainWindow):
         threading.Thread(target=engine.prune_cache, daemon=True).start()
 
     def applyPerformance(self, profile):
-        self.ecoToggle.setChecked(profile == "Battery Saver")
-        self.timer.setInterval(15 if profile == "High Quality" else 30 if self.eco else 20)
+        intervals = {"Battery Saver": 30, "Balanced": 20, "High Quality": 16}
+        if profile not in intervals:
+            profile = "Balanced"
+        eco = profile == "Battery Saver"
+        self.prefs.setValue("performanceProfile", profile)
+        with QSignalBlocker(self.ecoToggle):
+            self.ecoToggle.setChecked(eco)
+        self.setEco(eco)
+        self.timer.setInterval(intervals[profile])
+        if self.settingsPage is not None:
+            with QSignalBlocker(self.settingsPage.profiles):
+                self.settingsPage.profiles.setCurrentText(profile)
 
     def about(self):
         QMessageBox.about(
@@ -2308,10 +2346,27 @@ class Studio(QMainWindow):
                 self._manager.slots.setEnabled(False)
         return self._manager
 
-    def register_ui_extension(self, name, open_view, preference=None):
-        if name in self.ui_extensions:
-            raise ValueError(f"Duplicate UI extension: {name}")
-        self.ui_extensions[name] = (open_view, preference)
+    def register_ui_extension(self, key, name, open_view, legacy=None):
+        self.ui_extensions[key] = (name, open_view, legacy)
+
+    def addonEnabled(self, key):
+        _, _, legacy = self.ui_extensions[key]
+        return self.prefs.value(f"addons/{key}/enabled",
+                                self.prefs.value(legacy, False, type=bool) if legacy else False,
+                                type=bool)
+
+    def addonInstalled(self, key):
+        if key == "downloads":
+            from acquisition import WHEEL
+            return WHEEL.is_file()
+        return key in self.ui_extensions
+
+    def setAddonEnabled(self, key, enabled):
+        if key == "beatlab" and self.busy and self.beatPage is not None:
+            self.msg.setText("Finish the Beat Lab job before disabling the addon.")
+            return
+        self.prefs.setValue(f"addons/{key}/enabled", enabled)
+        self.updateExtensionNavigation()
 
     def switchPage(self, target):
         current = self.pages.currentWidget()
@@ -2334,6 +2389,9 @@ class Studio(QMainWindow):
         return False
 
     def showAlignment(self):
+        if not self.addonEnabled("beatalign"):
+            self.showTools()
+            return
         if not self.showStudio():
             return
         try:
@@ -2343,6 +2401,7 @@ class Studio(QMainWindow):
             return
         from ui_alignment import Alignment
         dialog = Alignment(self, reference, incoming)
+        dialog.setObjectName("beatAlignment")
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.show()
 
@@ -2365,12 +2424,11 @@ class Studio(QMainWindow):
             self.showStudio()
 
     def showTools(self):
-        self.showMedia()
-        self.manager.tabs.setCurrentIndex(2)
+        self.manager.showAddons()
 
     def showPrefabs(self, sampler=None):
-        if not self.prefs.value("prefabs", False, type=bool):
-            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Extensions.")
+        if not self.addonEnabled("prefabs"):
+            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Addons.")
             if sampler is None:
                 self.showTools()
             return
@@ -2385,8 +2443,8 @@ class Studio(QMainWindow):
             self.prefabsWindow.raise_()
 
     def showBeatLab(self):
-        if not self.prefs.value("beatLab", False, type=bool):
-            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Extensions first.")
+        if not self.addonEnabled("beatlab"):
+            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Addons first.")
             self.showTools()
             return
         if self.busy:
@@ -2434,16 +2492,28 @@ class Studio(QMainWindow):
         QApplication.instance().quit()
 
     def updateExtensionNavigation(self):
-        control = self.findChild(QToolButton, "nav-visualizer")
-        enabled = self.prefs.value("extensions/visualizer/enabled", False, type=bool)
-        if control is not None:
-            control.setVisible(enabled)
-        if not enabled and (dialog := self.findChild(QDialog, "audioVisualizer")):
-            dialog.reject()
+        for key in self.ui_extensions:
+            enabled = self.addonEnabled(key)
+            available = enabled and self.addonInstalled(key)
+            if control := self.findChild(QToolButton, "nav-" + key):
+                control.setVisible(available)
+            menu_label = {"downloads": "Download Media…", "beatlab": "Beat Lab…",
+                          "prefabs": "Prefabs…"}.get(key)
+            if menu_label and (action := self.menuActions.get(menu_label)):
+                action.setVisible(available)
+            if not enabled:
+                name = {"visualizer": "audioVisualizer", "beatalign": "beatAlignment",
+                        "smartsync": "smartSync"}.get(key)
+                if name and (dialog := self.findChild(QDialog, name)):
+                    dialog.reject()
+        if not self.addonEnabled("beatlab") and self.beatPage is not None:
+            self.closeBeatPage()
+        if not self.addonEnabled("prefabs") and self.prefabsWindow is not None:
+            self.prefabsWindow.close()
 
     def showVisualizer(self):
-        if not self.prefs.value("extensions/visualizer/enabled", False, type=bool):
-            self.msg.setText("Enable Audio Visualizer in Settings → Extensions.")
+        if not self.addonEnabled("visualizer"):
+            self.showTools()
             return
         if self.findChild(QDialog, "audioVisualizer"):
             return
@@ -2453,9 +2523,12 @@ class Studio(QMainWindow):
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.show()
 
+    def showSmartSync(self):
+        from ui_smart_sync import show_smart_sync
+        show_smart_sync(self)
+
     def showMedia(self):
         self.manager.tabs.setCurrentIndex(0)
-        self.manager.syncExtensionChecks()
         self.manager.show()
         self.manager.raise_()
         self.manager.activateWindow()
@@ -2837,6 +2910,7 @@ class Studio(QMainWindow):
         self.player = Playback(
             self.output, cs, self.d["master"], self.posn, until, self.looping or loop
         )
+        self.next_meter = 0
         self.timer.start()
         if self.diagnostic is not None:
             self.diagnostic.count("playback_starts")
@@ -2871,15 +2945,16 @@ class Studio(QMainWindow):
                 if self.looping and len(self.selected()) == 1:
                     self.play()
                 return
-            self.redraw += 1
-            if self.redraw % (5 if self.eco else 2):
-                return
             if not self.editor.isVisible():
                 self.posn = self.player.position()
                 return
-            db = round(20 * math.log10(max(self.player.peak, 0.001)))
-            self.meter.setValue(60 + db)
-            self.meter.setFormat(f"{db} dB")
+            now = time.monotonic()
+            refresh_readout = now >= self.next_meter
+            if refresh_readout:
+                self.next_meter = now + (.15 if self.eco else .08)
+                db = round(20 * math.log10(max(self.player.peak, 0.001)))
+                self.meter.setValue(60 + db)
+                self.meter.setFormat(f"{db} dB")
             old = self.tl.x(self.posn)
             self.posn = self.player.position()
             if self.diagnostic is not None:
@@ -2889,9 +2964,11 @@ class Studio(QMainWindow):
                 self.scroll.ensureVisible(
                     x, self.scroll.verticalScrollBar().value() + 60, 170, 0
                 )
-            self.updateClock()
-            for px in (x, old):
-                self.tl.update(px - 3, 0, 7, self.tl.height())
+            if refresh_readout:
+                self.updateClock()
+            if x != old:
+                for px in (x, old):
+                    self.tl.update(px - 3, 0, 7, self.tl.height())
         except Exception as exc:
             self.stop()
             self.msg.setText(str(exc)[:300])

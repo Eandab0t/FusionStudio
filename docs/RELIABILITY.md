@@ -5,7 +5,7 @@ The baseline is main commit `eb2285c`. The current split of responsibilities is 
 ## What's available
 
 - **Settings** collects searchable links for appearance, keyboard shortcuts, workspace layout, storage and the extension manager. Battery Saver limits the media pool to one and reduces timeline refresh, Balanced restores the normal interval, and High Quality increases the playback update rate. Final export uses the same settings as before.
-- **Extensions** uses the existing verified downloader and separator installers, including repair and removal. Beat Lab remains packaged, disabled by default, and lazily imported. Nothing here executes third-party plugins.
+- **Addons** uses the existing verified downloader and separator installers, including repair and removal. Beat Lab remains packaged, disabled by default, and lazily imported. Nothing here executes third-party plugins.
 - **Editing** adds edge, playhead and transient snapping, fractional subdivisions, Shift bypass, split at beat or bar, and 4/8/16/32-beat transition presets with Camelot hints. Transient snapping uses cached peak changes and should be checked by ear.
 - **Beat Lab Test / Jam** snapshots the current pattern and its undo history. Audition and edit freely, then keep or discard the changes. Saving, exporting and timeline insertion are blocked during a jam.
 - **Prefabs** enables a local catalog of user-authorized audio. Import files with creator, source and license details, search by text, preview, send an asset to the timeline or assign it to a Beat Lab pad, and export catalog credits. Imports reference existing files and deduplicate by content hash. Provider catalogs and ZIP ingestion remain open.

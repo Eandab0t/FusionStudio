@@ -14,10 +14,10 @@ This branch is based on main export hotfix `0b2faaa`. GitHub had no Claude desig
 During Studio construction, before Settings is first opened, call:
 
 ```python
-studio.register_ui_extension("My extension", open_view, "myExtensionEnabled")
+studio.register_ui_extension("my-addon", "My addon", open_view, "myExtensionEnabled")
 ```
 
-Use a unique label, a zero-argument UI opener, and an optional existing QSettings boolean key. The opener checks enablement and constructs its view on demand. Registration exposes an Open action and an enable toggle when a key is supplied. Existing installer and removal actions continue through Manager. Registration is for trusted application code and does not discover or execute third-party Python.
+Use a stable ID, a label, a zero-argument UI opener and an optional legacy QSettings key. The canonical key is `addons/<id>/enabled`. The opener checks enablement and constructs its view on demand. Addon Manager reads the registry for its controls. Declare any sidebar entry with an existing icon and keep heavy dependencies behind a real installer. Existing installer and removal actions continue through Manager. Registration is for trusted application code and does not discover or execute third-party Python.
 
 An appearance extension is a JSON file up to 4 KiB. Its schema is `{"accent":"#A38BFF","icon":"mark.png"}`. The icon is optional and must be a PNG beside the definition, up to 1 MiB and 512 × 512 pixels. Settings → Appearance applies and resets the theme. Invalid or missing themes fall back to the stored accent and built-in icon. Themes have no executable code or custom stylesheet.
 

@@ -66,9 +66,27 @@ class Alignment(QDialog):
         layout = QVBoxLayout(self)
         self.before = QCheckBox("Show original timing")
         self.before.toggled.connect(self.refresh)
-        layout.addWidget(self.before)
+        navigation = QHBoxLayout()
+        navigation.addWidget(self.before)
+        self.center = QDoubleSpinBox()
+        self.center.setRange(0, max(end(reference), end(incoming)))
+        self.center.setValue(max(reference["start"], incoming["start"]) + 3.25)
+        self.center.setSuffix(" s")
+        self.center.setAccessibleName("Waveform view center")
+        navigation.addWidget(QLabel("Center"))
+        navigation.addWidget(self.center)
+        self.span = QDoubleSpinBox()
+        self.span.setRange(2, 30)
+        self.span.setValue(8)
+        self.span.setSuffix(" s")
+        self.span.setAccessibleName("Waveform view span")
+        navigation.addWidget(QLabel("Span"))
+        navigation.addWidget(self.span)
+        layout.addLayout(navigation)
         self.waveform = WaveformCompare(self)
         layout.addWidget(self.waveform, 1)
+        for control in (self.center, self.span):
+            control.valueChanged.connect(lambda _: self.waveform.update())
         self.info = QLabel()
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
@@ -115,10 +133,9 @@ class Alignment(QDialog):
         return self.reference, self.original if self.before.isChecked() else self.draft
 
     def window_range(self):
-        reference, incoming = self.comparison()
-        # Compare up to eight seconds at the join, including overlap when available.
-        start = max(reference["start"], incoming["start"])
-        return max(0, start - .75), start + 7.25
+        span = self.span.value()
+        left = max(0, self.center.value() - span / 2)
+        return left, left + span
 
     def refresh(self):
         a, b = self.comparison()

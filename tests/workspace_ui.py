@@ -19,6 +19,7 @@ from fusion import (
     project_color,
 )
 from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QToolButton
 from engine import FF, analyze, clip, sp
 
 application = app()
@@ -28,12 +29,28 @@ window.resize(1280, 720)
 window.activateWindow()
 QTest.qWait(60)
 assert window._manager is None and window.beatPage is None and window.settingsPage is None
+for key in ("beatlab", "beatalign", "smartsync", "downloads", "visualizer", "prefabs"):
+    assert window.findChild(QToolButton, "nav-" + key).isHidden()
+window.prefs.setValue("prefabs", True)
+assert window.addonEnabled("prefabs")  # Legacy preference is honored.
+window.setAddonEnabled("prefabs", False)
+assert not window.addonEnabled("prefabs")
+window.ecoToggle.click()
+assert window.eco and window.timer.interval() == 30
+assert window.prefs.value("performanceProfile") == "Battery Saver"
+window.ecoToggle.click()
+assert not window.eco and window.timer.interval() == 20
+assert window.prefs.value("performanceProfile") == "Balanced"
 window.settingsHub()
 assert window.pages.currentWidget() is window.settingsPage
-assert window.settingsPage.count() == 5 and window._manager is None
-enable = window.settingsPage.extension_checks["beatLab"]
+assert window.settingsPage.widget() is not None and window._manager is None
+window.showTools()
+enable = window.manager.addon_checks["beatlab"]
 enable.setChecked(True)
-assert window.prefs.value("beatLab", False, type=bool)
+window.manager.addons.close()
+window.activateWindow()
+assert window.addonEnabled("beatlab")
+assert window.findChild(QToolButton, "nav-beatlab").isVisible()
 window.showBeatLab()
 beat = window.beatPage
 QTest.qWait(30)
@@ -54,7 +71,7 @@ assert window.beatPage is beat
 beat.reject()
 assert window.beatPage is None and window.editor.isVisible()
 enable.setChecked(False)
-assert not window.prefs.value("beatLab", True, type=bool)
+assert not window.addonEnabled("beatlab")
 
 from ui_settings import read_theme
 

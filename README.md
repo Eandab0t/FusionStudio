@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha6_amd64.deb` from its download folder.
+If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha7_amd64.deb` from its download folder.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -65,9 +65,9 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 **Mix → Check mix levels** renders an offline analysis of audible lanes and reports integrated LUFS and true peak after limiting. It leaves project gain and files as they are. **Mix → Tracklist** creates a copyable list of audible clip start times.
 
-## Extensions
+## Addons
 
-Open **File → Extensions** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
+Open **File → Addons** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
 
 - **Media downloader** fetches authorized media. The local batch converter works offline without it. See the [media guide](docs/MEDIA.md).
 - **Stem separator** installs CPU-only Demucs and verifies the HTDemucs model checksum. Allow at least 2 GiB free for setup. On low-memory devices, try **Fast** first.
