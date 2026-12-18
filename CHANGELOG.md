@@ -1,3 +1,9 @@
+# 0.1.0-alpha7 candidate
+
+- Update the visible playhead on each transport tick, with independent meter pacing.
+- Consolidate Settings and add a dedicated Addon Manager.
+- Add reviewable Smart Sync constant-tempo proposals and flag suspected drift.
+
 # 0.1.0-alpha6
 
 - Add the graphite workspace, resizable Studio layout, and categorized settings.

@@ -23,7 +23,7 @@ SCENARIOS = (
     "Battery idle", "Battery timeline editing", "Battery playback",
     "Charger timeline editing", "Charger playback", "Battery Eco mode", "Custom test",
 )
-VERSION = "0.1.0~alpha6"
+VERSION = "0.1.0~alpha7"
 
 
 def read(path):
