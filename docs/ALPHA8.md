@@ -1,6 +1,6 @@
 # Alpha 8 candidate · private sample kits and audio-path verification
 
-Baseline: GitHub `main` at `8e994b7874b7114011ca8eaac98f46cfb868064c` (Alpha 7). Work is on `alpha8/audio-performance`; no Alpha 8 change is on `main`.
+Baseline: GitHub `main` at `8e994b7874b7114011ca8eaac98f46cfb868064c` (Alpha 7). The validated Alpha 8 candidate is now on `main` as `982b280fb4d4968774aa27f7442d669d4030b58e`.
 
 ## What changed
 
