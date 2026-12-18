@@ -232,6 +232,8 @@ def analyze(file, force=False, cancel=None):
             data = json.loads(dest.read_text())
             if not {"bpm", "offset", "key", "duration", "confidence", "artist", "peaks"} <= data.keys():
                 raise ValueError("Incomplete analysis cache")
+            # Older cache entries remain valid; their key estimate predates this heuristic.
+            data.setdefault("key_confidence", None)
             data.update(path=p, title=data.get("tag_title") or Path(p).stem)
             try:
                 os.utime(dest, None)
@@ -286,6 +288,11 @@ def analyze(file, force=False, cancel=None):
         else []
     )
     key = NOTES[np.argmax(scores)] if scores and max(scores) > 0.45 else "?"
+    key_confidence = None
+    if key != "?":
+        ranked = sorted(scores, reverse=True)
+        # A bounded template-separation heuristic, not a calibrated probability.
+        key_confidence = round(max(0.0, min(1.0, (ranked[0] - ranked[1]) / 0.2)), 2)
     peaks = (
         np.maximum.reduceat(np.asarray(env), np.arange(0, len(env), 4)).tolist()
         if env
@@ -301,6 +308,7 @@ def analyze(file, force=False, cancel=None):
         offset=offset,
         confidence=confidence,
         key=key,
+        key_confidence=key_confidence,
         peaks=peaks,
     )
     try:

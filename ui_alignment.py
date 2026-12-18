@@ -54,12 +54,14 @@ class WaveformCompare(QWidget):
 
 
 class Alignment(QDialog):
-    def __init__(self, studio, reference, incoming):
+    def __init__(self, studio, reference, incoming, proposal=None):
         super().__init__(studio)
         self.studio, self.session = studio, studio.session
         self.reference = copy.deepcopy(reference)
         self.original = copy.deepcopy(incoming)
         self.draft = copy.deepcopy(incoming)
+        if proposal:
+            self.draft.update(proposal)
         self.preview_player = None
         self.setWindowTitle("Beat Alignment")
         self.resize(830, 420)
@@ -225,7 +227,7 @@ class Alignment(QDialog):
             self.info.setText("Selection changed. Reopen Beat Alignment to apply corrections.")
             return
         self.stop()
-        fields = ("bpm", "start", "speed", "lock", "sync", "offset")
+        fields = ("bpm", "start", "speed", "lock", "sync", "offset", "pitch")
         self.studio.edit(lambda: item.update({key: self.draft[key] for key in fields}))
         self.accept()
 

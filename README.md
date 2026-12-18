@@ -73,6 +73,8 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 Open **File → Addons** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
 
+Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is documented in [docs/SMART_SYNC.md](docs/SMART_SYNC.md).
+
 - **Media downloader** fetches authorized media. The local batch converter works offline without it. See the [media guide](docs/MEDIA.md).
 - **Stem separator** installs CPU-only Demucs and verifies the HTDemucs model checksum. Allow at least 2 GiB free for setup. On low-memory devices, try **Fast** first.
 
