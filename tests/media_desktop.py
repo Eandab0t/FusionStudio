@@ -69,6 +69,42 @@ wait()
 assert w.player and w.player.running and w.player.sent>0
 w.stop()
 m.clear()
+# Cancel a real analysis after it starts, without relying on decoder timing.
+with wave.open(str(root / "cancel.wav"), "wb") as out:
+    out.setparams((1, 2, 44100, 0, "NONE", ""))
+    out.writeframes(np.zeros(44100 * 7, dtype="<i2").tobytes())
+entered, proceed = threading.Event(), threading.Event()
+before = list(w.d["files"])
+
+def pause_analysis(*args, **kwargs):
+    entered.set()
+    if not proceed.wait(5):
+        raise TimeoutError("Test did not release the analysis")
+    return analyze(*args, **kwargs)
+
+with patch("manager.analyze", side_effect=pause_analysis):
+    m.submit("inspect", str(root / "cancel.wav"))
+    try:
+        for _ in range(200):
+            if entered.is_set() and m.selected()["it"].text(1) == "Running":
+                break
+            QTest.qWait(10)
+        assert entered.is_set() and m.selected()["it"].text(1) == "Running"
+        m.cancel()
+        assert m.selected()["it"].text(1) == "Stopping"
+    finally:
+        proceed.set()
+    for _ in range(200):
+        if not m.active():
+            break
+        QTest.qWait(10)
+    assert not m.active()
+    job = m.selected()
+    assert job["it"].text(1) == "Cancelled", job["it"].text(3)
+    assert job["failure"] == ("Cancelled", "Choose Retry to restart the job.")
+    assert w.d["files"] == before
+m.clear()
+
 if os.environ.get("FUSION_TEST_WHEEL"):
     backend.HOME.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(os.environ["FUSION_TEST_WHEEL"], backend.WHEEL)
