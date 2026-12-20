@@ -964,13 +964,13 @@ class Studio(QMainWindow):
         stage.addWidget(body, 1)
         body.addWidget(self.scroll)
         self.panel = QScrollArea()
-        self.panel.setMinimumWidth(160)
+        self.panel.setMinimumWidth(250)
         self.panel.setWidgetResizable(True)
         self.panel.setObjectName("inspector")
         body.addWidget(self.panel)
         self.inspectorToggle.toggled.connect(self.panel.setVisible)
         body.setChildrenCollapsible(False)
-        body.setSizes([740, 270])
+        body.setSizes([710, 300])
         body.setStretchFactor(0, 1)
         self.clipHint = QLabel()
         self.clipHint.setMinimumWidth(132)
@@ -1035,9 +1035,9 @@ class Studio(QMainWindow):
             if (not isinstance(panels, list) or len(panels) != 4
                     or any(type(flag) is not bool for flag in panels[:2])
                     or any(type(width) is not int for width in panels[2:])):
-                panels = [True, True, 220, 270]
+                panels = [True, True, 220, 300]
             library, inspector, left, right = panels
-            left, right = max(180, min(320, left)), max(180, min(350, right))
+            left, right = max(180, min(320, left)), max(250, min(330, right))
             self.libraryToggle.setChecked(library)
             self.toggleLibrary()
             self.inspectorToggle.setChecked(inspector)
@@ -1773,6 +1773,8 @@ class Studio(QMainWindow):
             old.deleteLater()
         p = QWidget()
         p.setObjectName("clip-inspector")
+        p.setMinimumWidth(0)
+        p.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.panel.setWidget(p)
         l = QVBoxLayout(p)
         l.setSpacing(5)
@@ -1892,7 +1894,7 @@ class Studio(QMainWindow):
             row(
                 "Beat 1 s",
                 field("offset", 0, 86400, 3),
-                button("Use cursor", self.downbeat),
+                button("Cursor", self.downbeat, "Use playhead as downbeat"),
             )
         )
         add(
@@ -3130,54 +3132,72 @@ def app():
 
 
 def stylesheet(a, size=9, accent="#3D6BFF", high=False, touch=False):
-    sheet = """
-    QWidget{color:#EDEDF2;font:9pt 'DejaVu Sans'}
-    QMainWindow,QDialog,QStackedWidget,QScrollArea{background:#1B1C21}
-    QMenuBar,QToolBar,QMenu,#navRail,#inspector,QHeaderView::section{background:#202127}
-    #navRail QToolButton{background:#262730;border:1px solid transparent;padding:4px 0px;font-size:8pt}
-    #navRail QToolButton:hover,#navRail QToolButton:checked{background:#2E303A;border-left:2px solid #3D6BFF}
-    QPushButton#action-export{background:#3D6BFF;color:#FFFFFF;font-weight:bold}
-    QMenuBar::item:selected,QMenu::item:selected{background:#49405F}
-    QToolBar{spacing:5px;padding:5px;border:none}
-    QWidget#clip-inspector{background:#202127}
-    QToolButton{background:#262730;border:1px solid #383A44;padding:3px}
-    QToolButton:hover,QToolButton:focus{border-color:#3D6BFF}
-    QScrollBar:vertical{width:12px;background:#202127}
-    QScrollBar:horizontal{height:12px;background:#202127}
-    QScrollBar::handle{background:#494B58;border-radius:3px;min-height:18px;min-width:18px}
-    QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0}
-    QLabel#rackHeading{font-weight:bold;color:#E4E5EC}
-    QLabel#rackClock{font-family:DejaVu Sans Mono;font-weight:bold;color:#E4E5EC}
-    QLabel#brand{color:#A38BFF;font-weight:bold;background:#1D2027}
-    QPushButton,QComboBox,QLineEdit,QDoubleSpinBox,QHeaderView::section,#inspector QPushButton,#inspector QDoubleSpinBox{background:#292D36;border:1px solid #393E4A;border-radius:2px;padding:5px}
-    QPushButton:hover,QPushButton:focus,#inspector QPushButton:hover{border-color:#A38BFF}
-    QPushButton:checked,QPushButton#hot,#inspector QPushButton:checked{background:#A38BFF;color:#101115}
-    QCheckBox,QRadioButton{spacing:6px}
-    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#292D36}
-    QCheckBox::indicator:hover,QRadioButton::indicator:hover{border-color:#A38BFF}
-    QCheckBox::indicator:checked,QRadioButton::indicator:checked{background:#48C3B2;border:3px solid #313748;width:10px;height:10px}
-    QCheckBox::indicator:disabled,QRadioButton::indicator:disabled{background:#31343E;border-color:#535763}
-    QCheckBox:focus,QRadioButton:focus{color:#A38BFF}
-    QTabBar::tab{background:#252935;padding:7px;border-bottom:2px solid #252935}
-    QTabBar::tab:selected{border-color:#48C3B2;background:#353344}
-    QTreeWidget{background:#16181E;alternate-background-color:#1D2027;border:none}
-    QTreeWidget::item{padding:4px} QTreeWidget::item:selected{background:#483C6B}
-    QProgressBar{background:#1D2027;text-align:center;border:1px solid #424652}
-    QProgressBar::chunk{background:#266E67}
-    QSplitter::handle{background:#343742}
-    QScrollArea{border:0} QToolTip{background:#292D36;color:white}
-    """
-    sheet = (sheet.replace("9pt", f"{size}pt").replace("#A38BFF", accent)
-             .replace("#48C3B2", "#9A6DB0").replace("#292D36", "#262730")
-             .replace("#393E4A", "#383A44").replace("#49405F", "#3C3146")
-             .replace("#483C6B", "#40324B").replace("#266E67", "#785788"))
+    canvas, panel, alt, raised = (
+        TOKENS["canvas"], TOKENS["panel"], TOKENS["panel_alt"], TOKENS["raised"]
+    )
+    border, soft = TOKENS["border"], TOKENS["border_soft"]
+    text, dim, disabled = TOKENS["text"], TOKENS["text_dim"], TOKENS["text_disabled"]
+    plum = TOKENS["plum"]
     if high:
-        sheet = sheet.replace("#EDEDF2", "#FFFFFF").replace("#383A44", "#AAB1BD")
-    sheet += "QWidget:focus { outline: 1px solid " + accent + "; }"
+        text, dim, disabled = "#FFFFFF", "#C2C6D0", "#9298A6"
+        border, soft = "#AAB1BD", "#535967"
+    sheet = f"""
+    QWidget {{ color:{text}; font:{size}pt 'DejaVu Sans'; }}
+    QMainWindow,QDialog,QStackedWidget,QScrollArea {{ background:{canvas}; }}
+    QMenuBar,QToolBar,QMenu,#navRail,#inspector {{ background:{panel}; }}
+    QMenuBar {{ border-bottom:1px solid {soft}; padding:2px 5px; }}
+    QMenuBar::item {{ padding:5px 8px; border-radius:3px; }}
+    QMenuBar::item:selected,QMenu::item:selected {{ background:{raised}; color:{text}; }}
+    QMenu {{ border:1px solid {border}; padding:4px; }}
+    QMenu::item {{ padding:5px 22px 5px 10px; }}
+    QToolBar {{ spacing:5px; padding:5px 7px; border-bottom:1px solid {soft}; }}
+    QToolBar::separator {{ width:1px; margin:3px 4px; background:{border}; }}
+    #navRail QToolButton {{ background:transparent; border:1px solid transparent; padding:5px 1px; font-size:{max(8, size-1)}pt; }}
+    #navRail QToolButton:hover {{ background:{alt}; }}
+    #navRail QToolButton:checked {{ background:{raised}; border-left:2px solid {accent}; }}
+    QPushButton,QToolButton {{ background:{alt}; border:1px solid {border}; border-radius:3px; padding:5px 8px; }}
+    QPushButton:hover,QToolButton:hover {{ background:{raised}; border-color:{dim}; }}
+    QPushButton:pressed,QToolButton:pressed {{ background:{canvas}; }}
+    QPushButton:disabled,QToolButton:disabled {{ color:{disabled}; background:{panel}; border-color:{soft}; }}
+    QPushButton:checked {{ background:{plum}; color:{canvas}; border-color:{plum}; }}
+    QPushButton#action-export,QPushButton#hot {{ background:{accent}; color:#FFFFFF; border-color:{accent}; font-weight:bold; }}
+    QPushButton#action-export:hover,QPushButton#hot:hover {{ background:{accent}; border-color:#FFFFFF; }}
+    QWidget#clip-inspector {{ background:{panel}; }}
+    QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox {{ background:{alt}; border:1px solid {border}; border-radius:3px; padding:4px 6px; selection-background-color:{accent}; }}
+    QComboBox:hover,QLineEdit:hover,QSpinBox:hover,QDoubleSpinBox:hover {{ border-color:{dim}; }}
+    QComboBox QAbstractItemView {{ background:{panel}; border:1px solid {border}; selection-background-color:{accent}; }}
+    QScrollBar:vertical {{ width:11px; background:{panel}; margin:1px; }}
+    QScrollBar:horizontal {{ height:11px; background:{panel}; margin:1px; }}
+    QScrollBar::handle {{ background:#494B58; border-radius:3px; min-height:22px; min-width:22px; }}
+    QScrollBar::handle:hover {{ background:{dim}; }}
+    QScrollBar::add-line,QScrollBar::sub-line {{ width:0; height:0; }}
+    QLabel#rackHeading {{ font-weight:bold; color:{text}; }}
+    QLabel#rackClock {{ font-family:'DejaVu Sans Mono'; font-weight:bold; color:{text}; }}
+    QLabel#brand {{ color:{accent}; font-weight:bold; background:{panel}; }}
+    QCheckBox,QRadioButton {{ spacing:6px; }}
+    QCheckBox::indicator,QRadioButton::indicator {{ width:14px; height:14px; border:1px solid {dim}; background:{alt}; border-radius:2px; }}
+    QCheckBox::indicator:hover,QRadioButton::indicator:hover {{ border-color:{accent}; }}
+    QCheckBox::indicator:checked,QRadioButton::indicator:checked {{ background:{plum}; border:3px solid {raised}; width:10px; height:10px; }}
+    QCheckBox::indicator:disabled,QRadioButton::indicator:disabled {{ background:{raised}; border-color:{border}; }}
+    QTabBar::tab {{ background:{alt}; padding:7px 10px; border-bottom:2px solid {alt}; }}
+    QTabBar::tab:selected {{ border-color:{accent}; background:{raised}; }}
+    QTreeWidget,QTableWidget {{ background:{canvas}; alternate-background-color:{panel}; border:1px solid {soft}; gridline-color:{soft}; }}
+    QTreeWidget::item,QTableWidget::item {{ padding:4px; }}
+    QTreeWidget::item:hover,QTableWidget::item:hover {{ background:{raised}; }}
+    QTreeWidget::item:selected,QTableWidget::item:selected {{ background:{accent}; color:#FFFFFF; }}
+    QHeaderView::section {{ background:{alt}; color:{dim}; border:0; border-right:1px solid {soft}; border-bottom:1px solid {border}; padding:5px 7px; font-weight:bold; }}
+    QProgressBar {{ background:{canvas}; text-align:center; border:1px solid {border}; border-radius:2px; }}
+    QProgressBar::chunk {{ background:{plum}; }}
+    QSlider::groove:horizontal {{ height:4px; background:{border}; border-radius:2px; }}
+    QSlider::sub-page:horizontal {{ background:{accent}; border-radius:2px; }}
+    QSlider::handle:horizontal {{ width:12px; margin:-5px 0; background:{text}; border:1px solid {border}; border-radius:6px; }}
+    QSplitter::handle {{ background:{soft}; }}
+    QSplitter::handle:hover {{ background:{accent}; }}
+    QScrollArea {{ border:0; }}
+    QToolTip {{ background:{raised}; color:{text}; border:1px solid {border}; padding:4px 6px; }}
+    """
     if touch:
-        sheet += (
-            "QPushButton,QToolButton,QComboBox,QDoubleSpinBox { min-height: 26px; }"
-        )
+        sheet += "QPushButton,QToolButton,QComboBox,QSpinBox,QDoubleSpinBox { min-height:30px; }"
     if a.styleSheet() != sheet:
         a.setStyleSheet(sheet)
 

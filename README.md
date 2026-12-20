@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha8_amd64.deb` from its download folder.
+For the locally built Alpha 9 candidate, run `sudo apt install ./fusion-studio_0.1.0-alpha9_amd64.deb` from its build folder. The candidate is not a published release.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -73,7 +73,7 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 Open **File → Addons** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
 
-Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is documented in [docs/SMART_SYNC.md](docs/SMART_SYNC.md).
+Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is documented in [docs/SMART_SYNC.md](docs/SMART_SYNC.md). The Alpha 9 candidate adds editable beat-map metadata; it does not yet warp audio to a variable-tempo grid. See the [Alpha 9 candidate report](docs/ALPHA9.md).
 
 - **Media downloader** fetches authorized media. The local batch converter works offline without it. See the [media guide](docs/MEDIA.md).
 - **Stem separator** installs CPU-only Demucs and verifies the HTDemucs model checksum. Allow at least 2 GiB free for setup. On low-memory devices, try **Fast** first.

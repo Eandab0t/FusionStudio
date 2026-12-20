@@ -38,6 +38,7 @@ for i, name in enumerate(("Backing loop", "Lead phrase")):
     window.d["clips"].append(item)
 window.sel = {item["id"]}
 window.refresh()
+assert window.panel.horizontalScrollBar().maximum() == 0
 window.fitTimeline()
 QTest.qWait(60)
 capture = os.environ.get("FUSION_V2_CAPTURES")

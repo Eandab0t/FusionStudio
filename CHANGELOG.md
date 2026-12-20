@@ -1,3 +1,10 @@
+# 0.1.0-alpha9 candidate
+
+- Persist validated source-time / musical-beat maps with clips; allow manual anchor and downbeat edits in Beat Alignment while preserving old project behavior.
+- Refine the native graphite interface with consistent focus, selection, list, splitter, slider and toolbar states.
+- Fix inspector width behavior so controls remain visible without a horizontal scroll strip at 1280×720.
+- Keep the existing Qt/Python, FFmpeg/Rubber Band, NumPy and SDL playback architecture. Matched synthetic workstation probes did not demonstrate a performance or battery benefit from rewriting it.
+
 # 0.1.0-alpha8 candidate
 
 - Add validated, reusable Beat Lab `.fskit` import/export with content-hash deduplication and editable starter patterns.
