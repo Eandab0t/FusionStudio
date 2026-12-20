@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-For the locally built Alpha 11 candidate, run `sudo apt install ./fusion-studio_0.1.0-alpha11_amd64.deb` from its build folder. The candidate is not a published release. See the [Alpha 11 validation report](docs/ALPHA11.md).
+For the Alpha 12 candidate, download `fusion-studio_0.1.0-alpha12_amd64.deb` from the GitHub pre-release and run `sudo apt install ./fusion-studio_0.1.0-alpha12_amd64.deb` in its download folder. Launch it from the desktop menu or run `fusion-studio`. See [Alpha 12 status and limits](docs/STATUS.md).
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -101,7 +101,7 @@ Your music, projects, rendered stems, and optional tool data stay on disk. Remov
 ## Project documentation
 
 - [Changelog](CHANGELOG.md)
-- [Compatibility, test results, and known limits](STATUS.md)
+- [Alpha 12 status, test results, and known limits](docs/STATUS.md)
 - [Design notes and performance measurements](docs/UPGRADE.md)
 - [Roadmap](ROADMAP.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

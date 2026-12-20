@@ -46,7 +46,7 @@ assert dialog.table.item(0, 1).background().color().name() == "#1d2027"
 diagnostics = Diagnostics(studio)
 assert diagnostics.timer.interval() == 100
 assert diagnostics.timer.isSingleShot() is False
-assert VERSION == "0.1.0~alpha11"
+assert VERSION == "0.1.0~alpha12"
 
 dialog.close()
 diagnostics.close()

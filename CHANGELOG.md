@@ -81,3 +81,10 @@ Adds Download Media, background manager, optional pinned yt-dlp setup, local FFm
 - Added the native 16-pad sampler, local Amen-source reconstruction, sample controls, live overdub, and A–F pattern chaining.
 
 - Added a settings hub, extension discovery, schema backups, persistent content-based analysis caching, media recovery guidance, Beat Lab jam isolation, and finer timeline snapping.
+# 0.1.0-alpha12 candidate
+
+- Adds a reviewed, link-out Prefabs source catalog with local manual import and visible licensing notes, including a CC BY-NC non-commercial warning.
+- Adds an editor Jobs view with per-task progress, cancellation, completion history and output reservations; existing work continues in background workers.
+- Adds a persistent linked Beat Lab song arrangement timeline up to 32 bars with project and `.fskit` persistence.
+- Adds the modular Settings/Performance/Extensions organization, user-extension lifecycle, low-power preview controls and developer test interpreter fixes.
+- Candidate package is not a stable release; physical Surface Pro 7 battery, thermal, audio-device and touchscreen validation remain open.
