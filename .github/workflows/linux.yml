@@ -2,6 +2,14 @@ name: Debian 13
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+# Every push to a branch with an open same-repo PR fires both a `push` and a
+# `pull_request` event for the identical commit, so without this, two builds
+# race on the same limited runner resources at once -- the likely cause of
+# the intermittent "Segmentation fault" right after the Qt-heavy
+# reviewer_polish.py test. Collapse duplicate runs for the same ref into one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
