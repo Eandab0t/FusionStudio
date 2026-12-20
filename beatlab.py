@@ -731,7 +731,10 @@ class BeatLab(QDialog):
             slot = block["slot"]
             source = sources.get(slot, {})
             missing = not source or not source.get("hits") or self.pattern.get("take_ids", {}).get(slot) != block.get("take_id")
-            item = QTableWidgetItem(f"{slot} · {source.get('name', 'Missing take')}"[:28])
+            label = source.get("name") or f"Take {slot}"
+            if missing:
+                label = "Missing take"
+            item = QTableWidgetItem(f"{slot} · {label}"[:28])
             item.setBackground(QColor("#514276" if not missing else "#63383c"))
             item.setForeground(QColor("#E4E5EC"))
             status = "missing or empty take" if missing else f"{block['length_bars']} bars"
