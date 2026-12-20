@@ -16,7 +16,7 @@ jobs:
     container: debian:13
     steps:
       - uses: actions/checkout@v5
-      - run: git rev-parse HEAD && grep filter_complex_threads engine.py
+      - run: grep filter_complex_threads engine.py
       - run: scripts/deps.sh
       - run: ffmpeg -version
       - run: PYTHONPATH="$PWD" python3 -c "from engine import FF; print('engine.FF as imported:', FF)"
