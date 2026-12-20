@@ -1,6 +1,6 @@
 # Smart Sync: Song Sync mode
 
-Smart Sync is the existing optional addon. Song Sync adds separate Beat Sync and Pitch Sync proposals to its review dialog. Choose a reference clip, then analyze the selected clips or all project clips. The reference is never included in the proposed changes. Check each row you want to apply; one Apply action is a single undoable project edit. Source files remain untouched.
+Smart Sync is the existing optional extension. Enable it from the Extensions hub. Song Sync adds separate Beat Sync and Pitch Sync proposals to its review dialog. Choose a reference clip, then analyze the selected clips or all project clips. The reference is never included in the proposed changes. Check each row you want to apply; one Apply action is a single undoable project edit. Source files remain untouched.
 
 ## Beat and pitch proposals
 

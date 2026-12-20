@@ -31,6 +31,7 @@ QTest.qWait(60)
 assert window._manager is None and window.beatPage is None and window.settingsPage is None
 for key in ("beatlab", "beatalign", "smartsync", "downloads", "visualizer", "prefabs"):
     assert window.findChild(QToolButton, "nav-" + key).isHidden()
+assert window.findChild(QToolButton, "nav-extensions").text() == "Extensions"
 window.prefs.setValue("prefabs", True)
 assert window.addonEnabled("prefabs")  # Legacy preference is honored.
 window.setAddonEnabled("prefabs", False)
@@ -43,8 +44,28 @@ assert not window.eco and window.timer.interval() == 20
 assert window.prefs.value("performanceProfile") == "Balanced"
 window.settingsHub()
 assert window.pages.currentWidget() is window.settingsPage
-assert window.settingsPage.widget() is not None and window._manager is None
+assert window.settingsPage.tabs.count() == 2
+assert window.settingsPage.tabs.tabText(1) == "Performance"
+assert window.settingsPage.tabs.currentIndex() == 0 and window._manager is None
+window.settingsPage.tabs.setCurrentIndex(1)
+assert window.settingsPage.workers.value() == 2 and window._manager is None
+window.settingsPage.workers.setValue(3)
+assert window.prefs.value("mediaWorkerLimit") == 3 and window._manager is None
+window.settingsPage.workers.setValue(2)
+window.settingsPage.eco.setChecked(True)
+assert window.eco and window.settingsPage.profiles.currentText() == "Battery Saver"
+window.settingsPage.eco.setChecked(False)
+assert not window.eco
 window.showTools()
+assert window.manager.addons.windowTitle().endswith("Extensions")
+assert window.manager.tabs.tabText(0) == "Download Media"
+window.applyPerformance("Battery Saver")
+assert window.manager.pool.maxThreadCount() == 1
+window.settingsPage.workers.setValue(3)
+assert window.manager.pool.maxThreadCount() == 1
+window.applyPerformance("Balanced")
+assert window.manager.slots.value() == 3 and window.manager.pool.maxThreadCount() == 3
+window.settingsPage.workers.setValue(2)
 enable = window.manager.addon_checks["beatlab"]
 enable.setChecked(True)
 window.manager.addons.close()

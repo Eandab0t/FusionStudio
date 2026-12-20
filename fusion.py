@@ -775,7 +775,7 @@ class Studio(QMainWindow):
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
                     ("Album Maker…", self.albumMaker),
-                    ("Addons…", self.showTools),
+                    ("Extensions…", self.showTools),
                     ("Beat Lab…", self.showBeatLab),
                     ("Prefabs…", self.showPrefabs),
                     ("Export…", self.export),
@@ -848,6 +848,8 @@ class Studio(QMainWindow):
         from user_extensions import UserExtensionHost
         self.userExtensionHost = UserExtensionHost(self)
         self.restoreUserExtensions()
+        self.menuActions["Extensions hub"] = self.extensionsMenu.addAction("Manage Extensions…")
+        self.menuActions["Extensions hub"].triggered.connect(self.showTools)
         bar = self.addToolBar("Studio")
         bar.setMovable(False)
         brand = QLabel("  FUSION  /  STUDIO    ")
@@ -861,7 +863,7 @@ class Studio(QMainWindow):
             ("Studio", "studio", self.showStudio),
             ("Library", "library", self.showLibrary),
             ("Settings", "settings", self.settingsHub),
-            ("Addons", "extensions", self.showTools),
+            ("Extensions", "extensions", self.showTools),
             *((name, key, action) for key, (name, action, _) in self.ui_extensions.items()),
         ):
             control = QToolButton()
@@ -1429,7 +1431,8 @@ class Studio(QMainWindow):
 
     def appearanceSettings(self):
         self.settingsHub()
-        self.settingsPage.verticalScrollBar().setValue(0)
+        self.settingsPage.tabs.setCurrentIndex(0)
+        self.settingsPage.scrollToTop()
 
     def automaticUpdates(self):
         enabled = self.menuActions["Check for updates automatically"].isChecked()
@@ -1507,6 +1510,17 @@ class Studio(QMainWindow):
             self.pages.addWidget(self.settingsPage)
         self.switchPage(self.settingsPage)
 
+    def setMediaWorkerLimit(self, limit):
+        limit = max(1, min(4, int(limit)))
+        self.prefs.setValue("mediaWorkerLimit", limit)
+        self.previousWorkers = limit
+        if self._manager is not None:
+            if self.eco:
+                self._manager.pool.setMaxThreadCount(1)
+            else:
+                self._manager.slots.setValue(limit)
+                self._manager.pool.setMaxThreadCount(limit)
+
     def setCacheLimit(self, size):
         import engine
         if size == self.prefs.value("analysisCacheMiB", 2048, type=int):
@@ -1532,6 +1546,8 @@ class Studio(QMainWindow):
         if self.settingsPage is not None:
             with QSignalBlocker(self.settingsPage.profiles):
                 self.settingsPage.profiles.setCurrentText(profile)
+            with QSignalBlocker(self.settingsPage.eco):
+                self.settingsPage.eco.setChecked(eco)
 
     def setPreviewQuality(self, quality):
         if quality not in ("Low", "Balanced", "High"):
@@ -1790,9 +1806,10 @@ class Studio(QMainWindow):
         jobs.BACKGROUND.set_limit(1 if on else 2)
         if self._manager is not None:
             if on:
-                self.previousWorkers = self._manager.slots.value()
+                self.previousWorkers = self.prefs.value("mediaWorkerLimit", 2, type=int)
             self._manager.slots.setValue(1 if on else self.previousWorkers)
             self._manager.slots.setEnabled(not on)
+            self._manager.pool.setMaxThreadCount(1 if on else self.previousWorkers)
         self.tl.update()
 
     def zoom(self, f):
@@ -2527,9 +2544,10 @@ class Studio(QMainWindow):
             from manager import Manager
             self._manager = Manager(self)
             if self.eco:
-                self.previousWorkers = self._manager.slots.value()
+                self.previousWorkers = self.prefs.value("mediaWorkerLimit", 2, type=int)
                 self._manager.slots.setValue(1)
                 self._manager.slots.setEnabled(False)
+                self._manager.pool.setMaxThreadCount(1)
         return self._manager
 
     def register_ui_extension(self, key, name, open_view, legacy=None):
@@ -2549,7 +2567,7 @@ class Studio(QMainWindow):
 
     def setAddonEnabled(self, key, enabled):
         if key == "beatlab" and self.busy and self.beatPage is not None:
-            self.msg.setText("Finish the Beat Lab job before disabling the addon.")
+            self.msg.setText("Finish the Beat Lab job before disabling the extension.")
             return
         self.prefs.setValue(f"addons/{key}/enabled", enabled)
         self.updateExtensionNavigation()
@@ -2666,7 +2684,7 @@ class Studio(QMainWindow):
 
     def showPrefabs(self, sampler=None):
         if not self.addonEnabled("prefabs"):
-            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Addons.")
+            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Extensions.")
             if sampler is None:
                 self.showTools()
             return
@@ -2682,7 +2700,7 @@ class Studio(QMainWindow):
 
     def showBeatLab(self):
         if not self.addonEnabled("beatlab"):
-            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Addons first.")
+            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Extensions first.")
             self.showTools()
             return
         if self.beatPage is not None:

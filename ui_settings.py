@@ -6,7 +6,7 @@ from PyQt5.QtCore import QSignalBlocker, Qt
 from PyQt5.QtGui import QIcon, QImageReader
 from PyQt5.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QSpinBox, QWidget,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 
@@ -44,16 +44,19 @@ def read_theme(filename):
     return accent, icon
 
 
-class SettingsPages(QScrollArea):
+class SettingsPages(QWidget):
     def __init__(self, studio):
         super().__init__(studio)
         self.studio = studio
-        self.setWidgetResizable(True)
-        panel = QWidget()
-        self.sections = QGridLayout(panel)
-        self.groups = []
-        self.columns = 0
-        self.setWidget(panel)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 6, 8, 6)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+        self.general = self._tab("Settings")
+        self.performance = self._tab("Performance")
+        self.general_groups = []
+        self.performance_groups = []
+        self.general_columns = self.performance_columns = 0
         display = self.page("Appearance")
         size = QSpinBox()
         size.setRange(8, 14)
@@ -84,7 +87,7 @@ class SettingsPages(QScrollArea):
         self.action(workspace, "Reset UI Layout", studio.resetLayout)
         self.action(workspace, "Manage layouts…", studio.layoutChooser)
 
-        performance = self.page("Performance")
+        performance = self.page("Performance", performance=True)
         profiles = self.profiles = QComboBox()
         profiles.addItems(["Battery Saver", "Balanced", "High Quality"])
         profiles.setCurrentText(studio.prefs.value("performanceProfile", "Balanced"))
@@ -113,6 +116,17 @@ class SettingsPages(QScrollArea):
         )
         scrub.toggled.connect(studio.setScrubAudio)
         performance.addRow(scrub)
+        eco = self.eco = QCheckBox("Eco mode")
+        eco.setToolTip("Limit background jobs and timeline refresh for lower-power editing.")
+        eco.setChecked(studio.eco)
+        eco.toggled.connect(lambda value: studio.applyPerformance(
+            "Battery Saver" if value else "Balanced"))
+        performance.addRow(eco)
+        workers = self.workers = QSpinBox()
+        workers.setRange(1, 4)
+        workers.setValue(studio.prefs.value("mediaWorkerLimit", 2, type=int))
+        workers.valueChanged.connect(studio.setMediaWorkerLimit)
+        performance.addRow("Background media workers", workers)
         storage = self.page("Storage and cache")
         cache = QSpinBox()
         cache.setRange(0, 32768)
@@ -126,13 +140,24 @@ class SettingsPages(QScrollArea):
         support = self.page("Diagnostics and updates")
         self.action(support, "Open diagnostics", studio.showDiagnostics)
         self.action(support, "Check for updates", lambda: studio.checkUpdate(manual=True))
-        self.columns = 0
         self.reflow()
         self.update_theme_label()
 
-    def page(self, label):
+    def _tab(self, name):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        panel = QWidget()
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(8, 8, 8, 8)
+        grid.setSpacing(8)
+        scroll.setWidget(panel)
+        self.tabs.addTab(scroll, name)
+        return {"scroll": scroll, "grid": grid, "panel": panel}
+
+    def page(self, label, performance=False):
         section = QGroupBox(label)
-        self.groups.append(section)
+        groups = self.performance_groups if performance else self.general_groups
+        groups.append(section)
         return QFormLayout(section)
 
     def resizeEvent(self, event):
@@ -140,15 +165,27 @@ class SettingsPages(QScrollArea):
         self.reflow()
 
     def reflow(self):
-        columns = 2 if self.viewport().width() >= 900 else 1
-        if self.columns == columns:
-            return
-        self.columns = columns
-        for row in range(len(self.groups) + 1):
-            self.sections.setRowStretch(row, 0)
-        for index, section in enumerate(self.groups):
-            self.sections.addWidget(section, index // columns, index % columns, Qt.AlignTop)
-        self.sections.setRowStretch((len(self.groups) + columns - 1) // columns, 1)
+        for groups, tab, attr in (
+            (self.general_groups, self.general, "general_columns"),
+            (self.performance_groups, self.performance, "performance_columns"),
+        ):
+            columns = 2 if tab["scroll"].viewport().width() >= 900 else 1
+            if getattr(self, attr) == columns:
+                continue
+            setattr(self, attr, columns)
+            grid = tab["grid"]
+            previous_rows = grid.rowCount()
+            while grid.count():
+                grid.takeAt(0)
+            for row in range(max(previous_rows, len(groups) + 1)):
+                grid.setRowStretch(row, 0)
+            for index, section in enumerate(groups):
+                grid.addWidget(section, index // columns, index % columns, Qt.AlignTop)
+            grid.setRowStretch((len(groups) + columns - 1) // columns, 1)
+
+    def scrollToTop(self):
+        active = self.general if self.tabs.currentIndex() == 0 else self.performance
+        active["scroll"].verticalScrollBar().setValue(0)
 
     def action(self, page, label, callback):
         control = QPushButton(label)

@@ -70,14 +70,14 @@ def failure_advice(error):
         (("unsupported", "no audio stream"),
          "Unsupported media", "Choose a supported individual item or import a local file."),
         (("unavailable", "404", "removed"), "Media unavailable", "Check that the original item is still available."),
-        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Addons."),
+        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Extensions."),
         (("install verified downloader", "extract", "update yt-dlp"),
-         "Downloader needs attention", "Check or repair the verified downloader in Addons."),
+         "Downloader needs attention", "Check or repair the verified downloader in Extensions."),
     )
     if isinstance(error, InterruptedError):
         return "Cancelled", "Choose Retry to restart the job."
     return next(((title, action) for words, title, action in cases if any(w in detail for w in words)),
-                ("Media job failed", "Check the input, output folder, and Addons status before retrying."))
+                ("Media job failed", "Check the input, output folder, and Extensions status before retrying."))
 
 
 class Worker(QRunnable):
@@ -149,7 +149,7 @@ class Manager(QDialog):
         dl = page("Download Media")
         local = page("Convert local files")
         self.addons = QDialog(self.w)
-        self.addons.setWindowTitle("Addon Manager")
+        self.addons.setWindowTitle("Fusion Studio · Extensions")
         self.addons.resize(600, 530)
         addons_layout = QVBoxLayout(self.addons)
         addon_scroll = QScrollArea()
@@ -203,7 +203,7 @@ class Manager(QDialog):
         self.deps.setText("Check installed extension versions.")
         self.versions_pending = False
         self.versionsReady.connect(self.showVersions)
-        description = QLabel("Media Downloader and Stem Separation install on demand. Beat Lab ships disabled and loads when opened.")
+        description = QLabel("Manage optional processing extensions here. Media Downloads, Library and Conversion remain separate tools.")
         description.setWordWrap(True)
         tools.addWidget(description)
         tools.addWidget(self.deps)
@@ -223,7 +223,7 @@ class Manager(QDialog):
             )
         )
         search = QLineEdit()
-        search.setPlaceholderText("Find an addon")
+        search.setPlaceholderText("Find an extension")
         tools.addWidget(search)
         self.addon_checks = {}
         self.addon_rows = {}
@@ -295,16 +295,14 @@ class Manager(QDialog):
         self.auto.setChecked(True)
         self.slots = QSpinBox()
         self.slots.setRange(1, 4)
-        self.slots.setValue(2)
-        self.slots.valueChanged.connect(self.pool.setMaxThreadCount)
+        self.slots.setValue(max(1, min(4, w.prefs.value("mediaWorkerLimit", 2, type=int))))
+        self.slots.valueChanged.connect(self.workerLimitChanged)
         outer.addLayout(
             row(
                 "Save to",
                 self.folder,
                 btn("Browse…", self.directory),
                 self.auto,
-                "Workers",
-                self.slots,
             )
         )
         self.list = QTreeWidget()
@@ -365,6 +363,13 @@ class Manager(QDialog):
         self.deps.setText("Checking installed extensions…")
         self.versions_pending = True
         threading.Thread(target=self.readVersions, daemon=True).start()
+
+    def workerLimitChanged(self, value):
+        if self.w.eco:
+            return
+        self.w.prefs.setValue("mediaWorkerLimit", value)
+        self.w.previousWorkers = value
+        self.pool.setMaxThreadCount(value)
 
     def showVersions(self, result):
         self.versions_pending = False
@@ -502,7 +507,7 @@ class Manager(QDialog):
             "remove-media": "Remove the optional downloader? Existing media stays on disk. Fusion Studio restarts when finished.",
         }
         if self.w.ask(prompts[kind]):
-            self.submit(kind, "Addons")
+            self.submit(kind, "Extensions")
 
     def switch(self, i):
         self.fmt.clear()
@@ -526,7 +531,7 @@ class Manager(QDialog):
         self.stream.addItem("Automatic stream")
         self.pic.clear()
         self.summary.setText(
-            "Get details for a single link. Use Addons to install the optional downloader."
+            "Get details for a single link. Use Extensions to install the optional downloader."
             if not backend.WHEEL.is_file()
             else "Get details for a single link or queue multiple URLs."
         )
@@ -542,7 +547,7 @@ class Manager(QDialog):
         if not urls:
             raise ValueError("Paste at least one URL.")
         if not backend.installed():
-            raise ValueError("Open Addons and install the verified downloader.")
+            raise ValueError("Open Extensions and install the verified downloader.")
         return urls
 
     def details(self):
@@ -713,7 +718,7 @@ class Manager(QDialog):
             if not self.active() and not self.w.busy:
                 QMessageBox.information(
                     self,
-                    "Addons",
+                    "Extensions",
                     message + " Fusion Studio will now reopen your project.",
                 )
                 self.w.restart()
@@ -814,7 +819,7 @@ class Manager(QDialog):
         box = QMessageBox(QMessageBox.Warning, "Media diagnostics", title, QMessageBox.Close, self)
         box.setInformativeText(action)
         retry = box.addButton("Retry", QMessageBox.ActionRole)
-        repair = box.addButton("Addons", QMessageBox.ActionRole)
+        repair = box.addButton("Extensions", QMessageBox.ActionRole)
         copy = box.addButton("Copy diagnostics", QMessageBox.ActionRole)
         save = box.addButton("Save diagnostics…", QMessageBox.ActionRole)
         # Provider verification, sign-in, and other remedies above are self-serve.

@@ -73,9 +73,9 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 Independent local work can also continue together: up to two CPU-heavy jobs run concurrently (one in Eco mode), with per-task cancellation. Project replacement and restart wait for active tasks to finish.
 
-## Addons
+## Extensions
 
-Open **File → Addons** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
+Open **Extensions → Manage Extensions** to enable or disable optional tools and install or remove the verified downloader and CPU stem separator. Media Downloads and conversion stay in their own workspace. When an installation change completes, Fusion Studio can restart and restore your project, including unsaved edits.
 
 Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is documented in [docs/SMART_SYNC.md](docs/SMART_SYNC.md). The Alpha 9 candidate adds editable beat-map metadata; it does not yet warp audio to a variable-tempo grid. See the [Alpha 9 candidate report](docs/ALPHA9.md).
 
