@@ -58,7 +58,7 @@ studio.d["files"] = [str(source)]
 studio.d["clips"] = [clip(media, 0)]
 studio.refresh()
 studio.settingsHub()
-assert studio.settingsPage.horizontalScrollBar().maximum() == 0
+assert studio.settingsPage.performance["scroll"].horizontalScrollBar().maximum() == 0
 studio.showStudio()
 QTest.qWait(30)
 

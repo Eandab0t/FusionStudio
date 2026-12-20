@@ -47,6 +47,8 @@ assert window.pages.currentWidget() is window.settingsPage
 assert window.settingsPage.tabs.count() == 2
 assert window.settingsPage.tabs.tabText(1) == "Performance"
 assert window.settingsPage.tabs.currentIndex() == 0 and window._manager is None
+assert window.settingsPage.tabs.widget(1).isAncestorOf(window.settingsPage.analysis_cache)
+assert not window.settingsPage.tabs.widget(0).isAncestorOf(window.settingsPage.analysis_cache)
 window.settingsPage.tabs.setCurrentIndex(1)
 assert window.settingsPage.workers.value() == 2 and window._manager is None
 window.settingsPage.workers.setValue(3)
