@@ -237,6 +237,25 @@ class Manager(QDialog):
             group.setLayout(row(check, view))
             self.addon_rows[key] = (group, view)
             tools.addWidget(group)
+        user_heading = QLabel("User extensions · manual install")
+        user_heading.setObjectName("userExtensionsHeading")
+        tools.addWidget(user_heading)
+        self.user_extension_path = QLabel(str(self.w.userExtensionHost.directory))
+        self.user_extension_path.setTextFormat(Qt.PlainText)
+        self.user_extension_path.setToolTip(str(self.w.userExtensionHost.directory))
+        self.user_extension_path.setWordWrap(True)
+        tools.addWidget(self.user_extension_path)
+        tools.addLayout(row(
+            btn("Open extensions folder", self.openUserExtensionFolder),
+            btn("Authoring guide", self.openExtensionGuide),
+        ))
+        self.user_extension_panel = QWidget()
+        self.user_extension_layout = QVBoxLayout(self.user_extension_panel)
+        self.user_extension_layout.setContentsMargins(0, 0, 0, 0)
+        self.user_extension_layout.setSpacing(3)
+        tools.addWidget(self.user_extension_panel)
+        self.user_extension_rows = {}
+        self.refreshUserExtensions()
         search.textChanged.connect(self.filterAddons)
         tools.addWidget(btn("Show job progress", self.show))
         tools.addWidget(btn("Restart Fusion Studio", self.w.restart))
@@ -400,9 +419,69 @@ class Manager(QDialog):
 
     def showAddons(self):
         self.refreshAddonChecks()
+        self.refreshUserExtensions()
         self.addons.show()
         self.addons.raise_()
         self.versions()
+
+    def openUserExtensionFolder(self):
+        self.w.userExtensionHost.directory.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.w.userExtensionHost.directory)))
+
+    def openExtensionGuide(self):
+        path = Path(__file__).resolve().parent / "docs" / "EXTENSIONS.md"
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def extensionDetails(self, info):
+        message = info.error or info.description or "No additional details."
+        QMessageBox.information(self, info.name, message)
+
+    def updateUserExtensionStatus(self, key, error):
+        record = self.user_extension_rows.get(key)
+        if record:
+            record[2].setText("Error")
+            record[2].setToolTip(error)
+
+    def refreshUserExtensions(self):
+        if not hasattr(self, "user_extension_layout"):
+            return
+        while self.user_extension_layout.count():
+            item = self.user_extension_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.user_extension_rows = {}
+        host = self.w.userExtensionHost
+        records = host.refresh()
+        for key, info in records.items():
+            row_widget = QWidget()
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(2, 1, 2, 1)
+            check = QCheckBox(info.name)
+            check.setObjectName("user-extension-" + key)
+            check.setToolTip(info.description or info.name)
+            check.setChecked(key in host.loaded)
+            check.setEnabled(not info.error or info.error.startswith(("Runtime error:", "Could not load:")))
+            status_text = "Error" if info.error else (
+                "Loaded" if key in host.loaded else
+                "Review update" if info.needs_review else "Disabled")
+            status = QLabel(status_text)
+            status.setObjectName("user-extension-status-" + key)
+            status.setToolTip(info.error or ("Extension files changed since approval; review before enabling."
+                                              if info.needs_review else status_text))
+            details = btn("Details", lambda info=info: self.extensionDetails(info))
+            details.setMaximumWidth(72)
+            row_layout.addWidget(check, 1)
+            row_layout.addWidget(status)
+            row_layout.addWidget(details)
+            self.user_extension_layout.addWidget(row_widget)
+            self.user_extension_rows[key] = (row_widget, check, status)
+            check.toggled.connect(
+                lambda enabled, key=key: self.w.setUserExtensionEnabled(key, enabled))
+        if not records:
+            empty = QLabel("No local extensions found. Extensions start disabled.")
+            empty.setObjectName("userExtensionsEmpty")
+            self.user_extension_layout.addWidget(empty)
 
     def install(self):
         if self.active() or self.w.busy:

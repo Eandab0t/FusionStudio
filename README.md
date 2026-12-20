@@ -82,6 +82,12 @@ Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is document
 - **Media downloader** fetches authorized media. The local batch converter works offline without it. See the [media guide](docs/MEDIA.md).
 - **Stem separator** installs CPU-only Demucs and verifies the HTDemucs model checksum. Allow at least 2 GiB free for setup. On low-memory devices, try **Fast** first.
 
+Fusion Studio also supports manually installed, opt-in Python UI extensions. A
+fresh profile enables none. Open **File → Addons → Open extensions folder** to
+see the user data location; review local extension code before enabling it.
+Extensions are not sandboxed. See the [extension authoring guide](docs/EXTENSIONS.md)
+for the manifest, lifecycle, API limits and a working example.
+
 ## Uninstall
 
 ```bash

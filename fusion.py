@@ -844,6 +844,10 @@ class Studio(QMainWindow):
                 act = group.addAction(text)
                 self.menuActions[text] = act
                 act.triggered.connect(lambda _, f=fn: f())
+        self.extensionsMenu = menu.addMenu("&Extensions")
+        from user_extensions import UserExtensionHost
+        self.userExtensionHost = UserExtensionHost(self)
+        self.restoreUserExtensions()
         bar = self.addToolBar("Studio")
         bar.setMovable(False)
         brand = QLabel("  FUSION  /  STUDIO    ")
@@ -2549,6 +2553,61 @@ class Studio(QMainWindow):
             return
         self.prefs.setValue(f"addons/{key}/enabled", enabled)
         self.updateExtensionNavigation()
+
+    def restoreUserExtensions(self):
+        """Restore only extensions whose exact files were explicitly approved."""
+        for key, info in self.userExtensionHost.discovered.items():
+            setting = f"userExtensions/{key}"
+            if not self.prefs.value(setting + "/enabled", False, type=bool):
+                continue
+            try:
+                current = self.userExtensionHost.fingerprint(info)
+                approved = self.prefs.value(setting + "/approvedHash", "")
+                if not approved or approved != current:
+                    self.prefs.setValue(setting + "/enabled", False)
+                    info.needs_review = True
+                    continue
+                self.userExtensionHost.enable(key)
+            except Exception as exc:
+                self.prefs.setValue(setting + "/enabled", False)
+                info.error = f"Could not restore: {type(exc).__name__}: {exc}"[:240]
+
+    def setUserExtensionEnabled(self, key, enabled):
+        info = self.userExtensionHost.discovered.get(key)
+        if not info:
+            return False
+        setting = f"userExtensions/{key}"
+        try:
+            if enabled:
+                fingerprint = self.userExtensionHost.fingerprint(info)
+                approved = self.prefs.value(setting + "/approvedHash", "")
+                if fingerprint != approved:
+                    answer = QMessageBox.warning(
+                        self, "Enable local extension?",
+                        f"{info.name} will run Python code with the same file, network, and process permissions as Fusion Studio. "
+                        "Extensions are not sandboxed. Only enable code you trust.",
+                        QMessageBox.Cancel | QMessageBox.Yes, QMessageBox.Cancel,
+                    )
+                    if answer != QMessageBox.Yes:
+                        return False
+                info.needs_review = False
+                self.userExtensionHost.enable(key)
+                fingerprint = self.userExtensionHost.fingerprint(info)
+                self.prefs.setValue(setting + "/approvedHash", fingerprint)
+                self.prefs.setValue(setting + "/enabled", True)
+            else:
+                self.userExtensionHost.disable(key)
+                self.prefs.setValue(setting + "/enabled", False)
+            if self._manager is not None:
+                self._manager.refreshUserExtensions()
+            return True
+        except Exception as exc:
+            self.prefs.setValue(setting + "/enabled", False)
+            info.error = f"Could not load: {type(exc).__name__}: {exc}"[:240]
+            if self._manager is not None:
+                self._manager.refreshUserExtensions()
+            QMessageBox.warning(self, "Extension could not be loaded", info.error)
+            return False
 
     def switchPage(self, target):
         current = self.pages.currentWidget()
