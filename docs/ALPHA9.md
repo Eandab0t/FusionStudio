@@ -49,7 +49,9 @@ Keep the current Python/Qt interface, FFmpeg and Rubber Band processing, NumPy a
 - `tests/test_beatmap.py`: legacy-grid mapping, piecewise interpolation and inversion, malformed-map rejection, old-project migration, and map save/reopen round-trip.
 - `tests/test_smart_sync_ui.py`: manual anchor placement, downbeat update, map reopen, undo behavior, and unchanged reference clip.
 - `tests/frontend_v2.py`: actual Qt Studio, Beat Lab, alignment, and audio-reactive visualizer workflows. Captures were made at 1280×720, 1366×768, and 125% scaling.
-- Full regression command: `sh scripts/check.sh`.
-- Package build: `sh scripts/build.sh`; verify the extracted Alpha 9 package before considering promotion.
+- `sh scripts/check.sh`: **55 passed, 2 skipped** (the two skips require a locally verified yt-dlp wheel); all included offscreen workflows passed.
+- `tests/frontend_v2.py` passed again at default and `QT_SCALE_FACTOR=1.25`; the regression check confirms the selected-clip inspector has no horizontal overflow at 1280×720.
+- `sh scripts/build.sh` produced `fusion-studio_0.1.0-alpha9_amd64.deb` (113 KiB, amd64, version `0.1.0~alpha9`). The extracted package opened the Qt application for a 1.5-second offscreen smoke run. This did not perform an APT install on a Debian laptop.
+- Candidate package SHA-256: `d3c5f55d66d095d4dd3847d791a7f92b830d2e7678971456501acdfc4c7154af`.
 
 Physical Surface Pro 7 battery/AC performance, sustained thermals, touchscreen operation, physical audio latency, and audible variable-tempo synchronization remain unverified.
