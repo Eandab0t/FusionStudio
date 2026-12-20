@@ -1056,8 +1056,8 @@ class BeatLab(QDialog):
         if not path:
             return
         studio = self.studio
-        if studio.busy:
-            self.note.setText("Finish the active Fusion Studio job first.")
+        if self.pending:
+            self.note.setText("Wait for the current Beat Lab sample analysis.")
             return
         def complete(result):
             lanes, waveform = result
@@ -1090,12 +1090,10 @@ class BeatLab(QDialog):
         self.setEnabled(False)
 
         def reset(_):
-            studio.done.disconnect(reset)
             self.pending = False
             self.setEnabled(True)
 
-        studio.done.connect(reset, Qt.QueuedConnection)
-        studio.job(work, complete, False)
+        studio.job(work, complete, False, finished=reset, label="Beat Lab analysis")
 
     def reject(self):
         if self.pending:
@@ -1212,8 +1210,8 @@ class BeatLab(QDialog):
         if self.jam_snapshot is not None and action != "preview":
             self.note.setText("End Test / Jam before exporting or inserting into the project.")
             return
-        if studio.busy:
-            self.note.setText("Finish the active Fusion Studio job first.")
+        if self.pending:
+            self.note.setText("Wait for the current Beat Lab task.")
             return
         if pattern is None:
             pattern = copy.deepcopy(self.pattern)

@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-For the locally built Alpha 9 candidate, run `sudo apt install ./fusion-studio_0.1.0-alpha9_amd64.deb` from its build folder. The candidate is not a published release.
+For the locally built Alpha 10 candidate, run `sudo apt install ./fusion-studio_0.1.0-alpha10_amd64.deb` from its build folder. The candidate is not a published release.
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -68,6 +68,10 @@ Select 2–100 analyzed tracks in the library and click **Automix**. Set a targe
 Automix uses whole tracks and estimated steady beats. It asks you to choose a closer tempo or omit tracks that need a large stretch, and flags unknown or incompatible keys in the review. Tracks with weak beat estimates need manual arrangement. Listen to each generated transition before export.
 
 **Mix → Check mix levels** renders an offline analysis of audible lanes and reports integrated LUFS and true peak after limiting. It leaves project gain and files as they are. **Mix → Tracklist** creates a copyable list of audible clip start times.
+
+**Mix → Album Maker** turns the audible arrangement into ordered album tracks. Add a range from a selected clip or enter its start/end times, set album metadata, reorder tracks, then render separate WAV/MP3/FLAC files and/or a continuous master. Jobs run in the background, so timeline editing and playback can continue. See the [Album Maker guide](docs/ALBUM_MAKER.md) for workflow and current limits.
+
+Independent local work can also continue together: up to two CPU-heavy jobs run concurrently (one in Eco mode), with per-task cancellation. Project replacement and restart wait for active tasks to finish.
 
 ## Addons
 

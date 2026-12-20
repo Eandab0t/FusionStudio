@@ -1,11 +1,13 @@
 #!/usr/bin/python3
 import sys, time, copy, threading, os, traceback
+from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from engine import *
 import jobs
+import album_tools
 from stem_dialog import StemSeparationDialog
 from ui_design import TOKENS, icon
 from transport import Playback, Output
@@ -676,7 +678,11 @@ class Studio(QMainWindow):
         self.posn = 0
         self.player = None
         self.beat_preview = None
-        self.busy = False
+        self._jobs = {}
+        self._job_context = threading.local()
+        self._job_cancel = threading.Event()
+        self._job_sequence = 0
+        self._job_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fusion-job")
         self.taps = []
         self.path = None
         self.dirty = False
@@ -738,6 +744,7 @@ class Studio(QMainWindow):
                     ("Save as…", lambda: self.save(True)),
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
+                    ("Album Maker…", self.albumMaker),
                     ("Addons…", self.showTools),
                     ("Beat Lab…", self.showBeatLab),
                     ("Prefabs…", self.showPrefabs),
@@ -769,6 +776,7 @@ class Studio(QMainWindow):
                 [
                     ("Automix selected library tracks…", self.autoMix),
                     ("Tracklist…", self.tracklist),
+                    ("Album Maker…", self.albumMaker),
                     ("Check mix levels…", self.mixHealth),
                     ("Transition editor", self.transitionEditor),
                     ("Mark downbeat at cursor", self.downbeat),
@@ -993,7 +1001,7 @@ class Studio(QMainWindow):
         self.msg.setWordWrap(True)
         self.msg.setMaximumHeight(52)
         self.msg.setTextFormat(Qt.PlainText)
-        self.cancelBtn = button("Cancel job", lambda: self.cancel.set())
+        self.cancelBtn = button("Cancel task", self._cancelLatestJob)
         self.cancelBtn.hide()
         layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn))
         self.progress.connect(self.msg.setText)
@@ -1661,6 +1669,7 @@ class Studio(QMainWindow):
         if on == self.eco:
             return
         self.eco = on
+        jobs.BACKGROUND.set_limit(1 if on else 2)
         if self._manager is not None:
             if on:
                 self.previousWorkers = self._manager.slots.value()
@@ -2314,44 +2323,85 @@ class Studio(QMainWindow):
                 )
             )
 
-    def job(self, fn, callback, cancellable=False):
-        if self.busy:
-            raise ValueError("Finish the current job first.")
-        self.busy = True
-        self.cancel = threading.Event()
-        self.callback = callback
-        self.cancelBtn.setVisible(cancellable)
-        self.msg.setText("Working locally…")
+    @property
+    def busy(self):
+        return bool(self._jobs)
+
+    @property
+    def cancel(self):
+        # Existing processing callbacks resolve this on the worker thread,
+        # where it is the event belonging to that exact job.
+        return getattr(self._job_context, "cancel", self._job_cancel)
+
+    def _cancelLatestJob(self):
+        for job in reversed(list(self._jobs.values())):
+            if job["cancellable"]:
+                job["cancel"].set()
+                self.msg.setText("Cancelling " + job["label"] + "…")
+                return
+
+    def _refreshJobControls(self):
+        cancellable = [j for j in self._jobs.values() if j["cancellable"]]
+        self.cancelBtn.setVisible(bool(cancellable))
+        if cancellable:
+            self.cancelBtn.setText("Cancel " + cancellable[-1]["label"])
+            self._job_cancel = cancellable[-1]["cancel"]
+        else:
+            self._job_cancel = threading.Event()
+
+    def job(self, fn, callback, cancellable=False, finished=None, label="task"):
+        self._job_sequence += 1
+        key = self._job_sequence
+        cancel = threading.Event()
+        self._jobs[key] = dict(cancel=cancel, callback=callback, finished=finished,
+                               cancellable=cancellable, label=label)
+        self._refreshJobControls()
+        self.msg.setText(f"{len(self._jobs)} background task(s) • editing remains available")
 
         def worker():
+            self._job_context.cancel = cancel
             try:
-                r = fn()
+                with jobs.BACKGROUND.slot(cancel):
+                    result = fn()
             except Exception as exc:
-                r = exc
-            self.done.emit(r)
+                result = exc
+            finally:
+                self._job_context.cancel = None
+            self.done.emit((key, result))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._job_pool.submit(worker)
+        return key
 
-    def finish(self, r):
-        load = self.diagnostic_load
-        self.diagnostic_load = None
-        self.busy = False
-        self.cancelBtn.hide()
-        if self.cancel.is_set():
-            if self.diagnostic is not None:
-                self.diagnostic.count("editor_jobs_cancelled")
-            self.msg.setText("Job cancelled")
+    def finish(self, payload):
+        key, result = payload
+        task = self._jobs.pop(key, None)
+        if task is None:
             return
-        if isinstance(r, Exception):
-            if self.diagnostic is not None:
-                self.diagnostic.count("editor_jobs_failed")
-            self.msg.setText("Job failed")
-            QMessageBox.warning(self, "Processing failed", str(r))
-            return
-        self.msg.setText("Done")
-        self.callback(r)
-        if load and self.diagnostic is load[0]:
-            load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
+        load = self.diagnostic_load if self.diagnostic_load and self.diagnostic_load[2] == key else None
+        if load:
+            self.diagnostic_load = None
+        self._refreshJobControls()
+        try:
+            if task["cancel"].is_set():
+                if self.diagnostic is not None:
+                    self.diagnostic.count("editor_jobs_cancelled")
+                self.msg.setText(task["label"].capitalize() + " cancelled")
+            elif isinstance(result, Exception):
+                if self.diagnostic is not None:
+                    self.diagnostic.count("editor_jobs_failed")
+                self.msg.setText(task["label"].capitalize() + " failed")
+                QMessageBox.warning(self, "Processing failed", str(result))
+            else:
+                task["callback"](result)
+                self.msg.setText("Done" if not self._jobs else
+                                 f"{len(self._jobs)} background task(s) still running")
+                if load and self.diagnostic is load[0]:
+                    load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
+        finally:
+            if task["finished"]:
+                task["finished"](result)
+            if self._jobs:
+                self.msg.setText(f"{len(self._jobs)} background task(s) still running • editing available")
 
     @property
     def manager(self):
@@ -2389,9 +2439,6 @@ class Studio(QMainWindow):
     def switchPage(self, target):
         current = self.pages.currentWidget()
         if current is self.beatFrame and current is not target:
-            if self.busy:
-                self.msg.setText("Finish or cancel the Beat Lab job before switching.")
-                return False
             self.beatPage.stop_preview()
         self.pages.setCurrentWidget(target)
         self.shortcutFocus(None, QApplication.focusWidget())
@@ -2464,9 +2511,6 @@ class Studio(QMainWindow):
         if not self.addonEnabled("beatlab"):
             QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Addons first.")
             self.showTools()
-            return
-        if self.busy:
-            self.msg.setText("Finish the active job before opening Beat Lab.")
             return
         if self.beatPage is not None:
             self.switchPage(self.beatFrame)
@@ -2633,7 +2677,8 @@ class Studio(QMainWindow):
                     "Weak pulse. Enter source BPM or tap along, then adjust First beat."
                 )
 
-        self.job(work, complete, True)
+        key = self.job(work, complete, True, label="audio analysis")
+        return key
 
     def reanalyze(self):
         paths = {i.data(0, Qt.UserRole) for i in self.lib.selectedItems()} or {
@@ -2784,6 +2829,35 @@ class Studio(QMainWindow):
         dialog.resize(550, 380)
         dialog.exec_()
 
+    def albumMaker(self):
+        clips = self.audible()
+        total = max([end(c) for c in clips] + [0])
+        if total <= 0:
+            raise ValueError("Add an audible arrangement before opening Album Maker.")
+        from album_ui import AlbumMaker
+        dialog = AlbumMaker(total, self.selected(), self)
+        if not dialog.exec_() or not dialog.plan:
+            return
+        plan = copy.deepcopy(dialog.plan)
+        snapshot = copy.deepcopy(clips)
+        master = float(self.d["master"])
+
+        def completed(paths):
+            self.msg.setText("Album rendered • " + str(len(paths)) + " files created")
+            QMessageBox.information(self, "Album Maker", "Rendered files:\n\n" + "\n".join(paths))
+
+        self.job(
+            lambda: album_tools.render_album(
+                plan["folder"], plan["format"], plan["rate"], plan["bitrate"],
+                plan["album"], plan["artist"], plan["sections"], snapshot,
+                master, plan["tracks"], plan["continuous"], self.cancel, self.progress.emit,
+            ),
+            completed,
+            True,
+            label="album render",
+        )
+        self.msg.setText("Album render queued • editing and playback remain available")
+
     def mixHealth(self):
         clips = self.audible()
         total = max(map(end, clips), default=0)
@@ -2870,6 +2944,7 @@ class Studio(QMainWindow):
             ),
             lambda _: self.msg.setText("Exported " + dest),
             True,
+            label="export",
         )
 
     def stop(self, reset=True):
@@ -3091,9 +3166,9 @@ class Studio(QMainWindow):
             "Fusion Studio  •  " + (Path(path).name if path else "Untitled")
         )
         self.refresh()
-        self.add(d["files"], mode="load")
-        if load_started is not None and self.busy:
-            self.diagnostic_load = self.diagnostic, load_started
+        key = self.add(d["files"], mode="load")
+        if load_started is not None and key is not None:
+            self.diagnostic_load = self.diagnostic, load_started, key
 
     def closeEvent(self, e):
         if self._manager is not None and self._manager.active():

@@ -29,3 +29,5 @@ fi
 
 /usr/bin/python3 tests/diagnostics_desktop.py
 /usr/bin/python3 tests/reviewer_polish.py
+/usr/bin/python3 tests/album_dialog.py
+/usr/bin/python3 tests/job_concurrency_ui.py

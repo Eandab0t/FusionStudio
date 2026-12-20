@@ -1,3 +1,9 @@
+# 0.1.0-alpha10 candidate
+
+- Add Album Maker for ordered timeline ranges, continuous album masters, metadata tagging, and background WAV/MP3/FLAC rendering.
+- Replace the shared editor-job cancellation/callback slot with independent tracked tasks and a shared two-slot processing budget (one in Eco); editing/playback stay available while tasks run.
+- Add focused album rendering, dialog and overlapping-job regression coverage.
+
 # 0.1.0-alpha9 candidate
 
 - Persist validated source-time / musical-beat maps with clips; allow manual anchor and downbeat edits in Beat Alignment while preserving old project behavior.

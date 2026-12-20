@@ -1,7 +1,41 @@
 import errno, shutil, struct
 import os, subprocess as sp, tempfile, threading
+from contextlib import contextmanager
 from pathlib import Path
 from engine import CACHE, fingerprint, uid
+
+
+class BackgroundBudget:
+    """One small process-wide budget shared by editor and media jobs."""
+    def __init__(self, limit=2):
+        self._condition = threading.Condition()
+        self._limit = limit
+        self._active = 0
+
+    def set_limit(self, limit):
+        with self._condition:
+            self._limit = max(1, int(limit))
+            self._condition.notify_all()
+
+    @contextmanager
+    def slot(self, cancel):
+        with self._condition:
+            while self._active >= self._limit:
+                if cancel.wait(.1):
+                    raise InterruptedError("Cancelled while waiting for a processing slot")
+                self._condition.wait(.1)
+            if cancel.is_set():
+                raise InterruptedError("Cancelled")
+            self._active += 1
+        try:
+            yield
+        finally:
+            with self._condition:
+                self._active -= 1
+                self._condition.notify_all()
+
+
+BACKGROUND = BackgroundBudget()
 
 
 def run(cmd, cancel, report, seconds=0, read_summary=False):

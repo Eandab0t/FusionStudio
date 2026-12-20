@@ -8,6 +8,7 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import QDesktopServices, QPixmap, QImageReader
 import acquisition as backend
 from engine import analyze, atomic, clip, uid
+from jobs import BACKGROUND
 
 
 def btn(label, fn):
@@ -95,25 +96,26 @@ class Worker(QRunnable):
             m.updateJob.emit(k, int(p), s)
 
         try:
-            backend.check(ev)
-            report(0, "Running")
-            if j["type"] == "install":
-                value = backend.setup(ev, report)
-            elif j["type"] == "install-stems":
-                value = backend.setup_separator(ev, report)
-            elif j["type"] in ("remove-media", "remove-stems"):
-                value = backend.remove_optional(j["type"])
-            elif j["type"] == "info":
-                info = backend.inspect_url(j["src"], ev, report)
-                try:
-                    data = backend.thumbnail(info)
-                except Exception:
-                    data = b""
-                value = (info, data)
-            elif j["type"] == "inspect":
-                value = analyze(j["src"], cancel=ev)
-            else:
-                value = backend.execute(j["src"], j["remote"], j["opt"], ev, report)
+            with BACKGROUND.slot(ev):
+                backend.check(ev)
+                report(0, "Running")
+                if j["type"] == "install":
+                    value = backend.setup(ev, report)
+                elif j["type"] == "install-stems":
+                    value = backend.setup_separator(ev, report)
+                elif j["type"] in ("remove-media", "remove-stems"):
+                    value = backend.remove_optional(j["type"])
+                elif j["type"] == "info":
+                    info = backend.inspect_url(j["src"], ev, report)
+                    try:
+                        data = backend.thumbnail(info)
+                    except Exception:
+                        data = b""
+                    value = (info, data)
+                elif j["type"] == "inspect":
+                    value = analyze(j["src"], cancel=ev)
+                else:
+                    value = backend.execute(j["src"], j["remote"], j["opt"], ev, report)
             m.endJob.emit(k, value)
         except Exception as exc:
             m.endJob.emit(k, exc)
