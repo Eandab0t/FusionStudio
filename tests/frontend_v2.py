@@ -25,6 +25,10 @@ window.show()
 QTest.qWait(60)
 assert (window.width(), window.height()) == (1280, 720)
 assert window.scroll.width() > window.lib.width() + window.panel.width()
+capture = os.environ.get("FUSION_V2_CAPTURES")
+if capture:
+    Path(capture).mkdir(parents=True, exist_ok=True)
+    assert window.grab().save(str(Path(capture) / "FusionStudio-Empty-1280x720.png"))
 
 for i, name in enumerate(("Backing loop", "Lead phrase")):
     path = Path(profile.name) / f"{name}.wav"
@@ -41,7 +45,6 @@ window.refresh()
 assert window.panel.horizontalScrollBar().maximum() == 0
 window.fitTimeline()
 QTest.qWait(60)
-capture = os.environ.get("FUSION_V2_CAPTURES")
 if capture:
     for width, height in ((1280, 720), (1366, 768)):
         window.resize(width, height)

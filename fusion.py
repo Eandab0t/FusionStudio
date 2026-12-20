@@ -72,10 +72,13 @@ def row(*items):
 
 def spin(a, b, v, fn=None, dec=2):
     w = QDoubleSpinBox()
+    w.setObjectName("numericReadout")
     w.setDecimals(dec)
     w.setRange(a, b)
     w.setValue(v)
     w.setKeyboardTracking(False)
+    w.setFont(QFont(TOKENS["font_mono"]))
+    w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     if fn:
         w.valueChanged.connect(fn)
     return w
@@ -289,12 +292,24 @@ class Timeline(QWidget):
             if r.top() <= y <= r.bottom():
                 p.drawLine(r.left(), y, r.right(), y)
         if not w.d["clips"]:
-            p.setPen(QColor("#aab8ce"))
-            p.drawText(
-                180,
-                94,
-                "Drop a backing track here   •   Add vocals below   •   Select a clip to sync",
-            )
+            # Helpful guidance is painted only while the arrangement is empty;
+            # it adds no idle timer or animation.
+            viewport = w.scroll.viewport().rect()
+            center_x = left + max(142, viewport.width()) // 2
+            center_y = top + viewport.height() // 2
+            p.save()
+            p.setPen(QColor(TOKENS["text"]))
+            title_font = QFont(TOKENS["font_ui"], 11)
+            title_font.setWeight(QFont.DemiBold)
+            p.setFont(title_font)
+            p.drawText(center_x - 300, center_y - 8, 600, 24,
+                       Qt.AlignCenter, "DROP AUDIO TO BEGIN")
+            p.setPen(QColor(TOKENS["text_dim"]))
+            p.setFont(QFont(TOKENS["font_ui"], 9))
+            p.drawText(center_x - 340, center_y + 17, 680, 22,
+                       Qt.AlignCenter,
+                       "Place a backing track on any lane, then add vocals or other songs below.")
+            p.restore()
         for c in w.d["clips"]:
             box = self.rect(c)
             if not dirty.intersects(box.adjusted(-1, -1, 1, 1)):
@@ -949,8 +964,8 @@ class Studio(QMainWindow):
         ):
             scrollBar.valueChanged.connect(lambda _: self.tl.update())
         play = button("Play / Pause", self.play)
-        play.setObjectName("hot")
-        play.setIcon(icon("play"))
+        play.setObjectName("transport-play")
+        play.setIcon(icon("play", TOKENS["plum"], 18))
         stop = button("Stop", self.stop)
         stop.setIcon(icon("stop"))
         stage.addWidget(row(play, stop, self.clock, self.meter, "BPM", self.bpm))
@@ -3154,7 +3169,7 @@ def stylesheet(a, size=9, accent="#3D6BFF", high=False, touch=False):
     QToolBar::separator {{ width:1px; margin:3px 4px; background:{border}; }}
     #navRail QToolButton {{ background:transparent; border:1px solid transparent; padding:5px 1px; font-size:{max(8, size-1)}pt; }}
     #navRail QToolButton:hover {{ background:{alt}; }}
-    #navRail QToolButton:checked {{ background:{raised}; border-left:2px solid {accent}; }}
+    #navRail QToolButton:checked {{ background:{raised}; border-left:2px solid {plum}; }}
     QPushButton,QToolButton {{ background:{alt}; border:1px solid {border}; border-radius:3px; padding:5px 8px; }}
     QPushButton:hover,QToolButton:hover {{ background:{raised}; border-color:{dim}; }}
     QPushButton:pressed,QToolButton:pressed {{ background:{canvas}; }}
@@ -3164,6 +3179,7 @@ def stylesheet(a, size=9, accent="#3D6BFF", high=False, touch=False):
     QPushButton#action-export:hover,QPushButton#hot:hover {{ background:{accent}; border-color:#FFFFFF; }}
     QWidget#clip-inspector {{ background:{panel}; }}
     QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox {{ background:{alt}; border:1px solid {border}; border-radius:3px; padding:4px 6px; selection-background-color:{accent}; }}
+    QSpinBox#numericReadout,QDoubleSpinBox#numericReadout {{ font-family:'DejaVu Sans Mono'; font-size:{max(8, size-0.5)}pt; }}
     QComboBox:hover,QLineEdit:hover,QSpinBox:hover,QDoubleSpinBox:hover {{ border-color:{dim}; }}
     QComboBox QAbstractItemView {{ background:{panel}; border:1px solid {border}; selection-background-color:{accent}; }}
     QScrollBar:vertical {{ width:11px; background:{panel}; margin:1px; }}

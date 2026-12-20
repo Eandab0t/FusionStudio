@@ -6,7 +6,7 @@ profile = tempfile.TemporaryDirectory()
 os.environ.update(HOME=profile.name, XDG_CONFIG_HOME=profile.name,
                   QT_QPA_PLATFORM="offscreen", SDL_AUDIODRIVER="dummy")
 
-from PyQt5.QtCore import QSize
+from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import QPushButton
 from beatlab import BeatLab, new_pattern
@@ -24,6 +24,11 @@ assert small.cacheKey() != large.cacheKey()
 pixel = small.pixmap(QSize(24, 24)).toImage().pixelColor(12, 12)
 assert pixel == QColor("#3D6BFF"), pixel.name()
 
+readout = spin(30, 300, 120)
+assert readout.objectName() == "numericReadout"
+assert "mono" in readout.font().family().lower()
+assert readout.alignment() & Qt.AlignRight
+
 studio = Studio()
 studio.resize(1280, 720)
 dialog = BeatLab(studio, new_pattern(120), button, row, spin)
@@ -31,6 +36,9 @@ primary = next(control for control in dialog.findChildren(QPushButton)
                if control.text() == "Send to timeline")
 assert primary.objectName() == "hot"
 assert "QPushButton#hot" in application.styleSheet()
+transport_play = studio.findChild(QPushButton, "transport-play")
+assert transport_play and transport_play.objectName() != "hot"
+assert "QSpinBox#numericReadout" in application.styleSheet()
 assert dialog.table.item(0, 0).background().color().name() == "#3c3c57"
 assert dialog.table.item(0, 4).background().color().name() == "#30313b"
 assert dialog.table.item(0, 1).background().color().name() == "#1d2027"
