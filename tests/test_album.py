@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from album_tools import render_album, validate_sections
@@ -32,8 +33,11 @@ class AlbumMakerRender(unittest.TestCase):
                 {"title": "Opening", "start": 0, "stop": 1.25},
                 {"title": "Finale", "start": 1.25, "stop": 2.5},
             ]
-            results = render_album(root, "wav", 44100, 320, "Test Album", "Test Artist",
-                                   sections, [c], -3, True, True, threading.Event(), lambda _: None)
+            with patch("album_tools.graph", wraps=graph) as render_graph:
+                results = render_album(root, "wav", 44100, 320, "Test Album", "Test Artist",
+                                       sections, [c], -3, True, True, threading.Event(), lambda _: None)
+            self.assertEqual(render_graph.call_count, len(sections),
+                             "each section should be rendered once for both album outputs")
             self.assertEqual(len(results), 3)
             self.assertTrue((root / "01 - Test Album - Continuous.wav").is_file())
             for index, path in enumerate(results):

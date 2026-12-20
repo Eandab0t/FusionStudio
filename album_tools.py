@@ -1,6 +1,7 @@
 """Small, non-destructive album renders built on Fusion Studio's mix graph."""
 import re
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from engine import FF, graph, number
@@ -81,30 +82,31 @@ def render_album(folder, ext, rate, bitrate, album, artist, sections, clips,
     try:
         encoder = _encoder(ext, bitrate)
         track_offset = 1 if continuous else 0
-        if tracks:
+        temporary = tempfile.TemporaryDirectory(prefix="fusion-album-", dir=folder) if continuous else nullcontext(None)
+        with temporary as temp:
+            wavs = []
             for index, section in enumerate(sections, 1):
                 if cancel.is_set():
                     raise InterruptedError("Cancelled")
-                report(f"Rendering album track {index}/{len(sections)} • {section['title']}")
-                args = graph(clips, master, section["start"], section["stop"], rate, offline=True)
-                options = encoder + _tags(section["title"], artist, album, f"{index}/{len(sections)}")
-                destination = destinations[track_offset + index - 1]
-                jobs.export(destination, args, options,
-                            section["stop"] - section["start"], cancel, report)
-                created.append(destination)
-
-        if continuous:
-            report("Assembling ordered continuous album master…")
-            with tempfile.TemporaryDirectory(prefix="fusion-album-", dir=folder) as temp:
-                wavs = []
-                for index, section in enumerate(sections, 1):
-                    if cancel.is_set():
-                        raise InterruptedError("Cancelled")
-                    path = Path(temp) / f"part-{index:03d}.wav"
+                report(f"Rendering album section {index}/{len(sections)} • {section['title']}")
+                duration = section["stop"] - section["start"]
+                if continuous:
+                    wav = Path(temp) / f"part-{index:03d}.wav"
                     args = graph(clips, master, section["start"], section["stop"], rate, offline=True)
-                    jobs.export(path, args, ["-c:a", "pcm_s24le"],
-                                section["stop"] - section["start"], cancel, report)
-                    wavs.append(path)
+                    jobs.export(wav, args, ["-c:a", "pcm_s24le"], duration, cancel, report)
+                    wavs.append(wav)
+                if tracks:
+                    destination = destinations[track_offset + index - 1]
+                    if continuous:
+                        args = FF.copy() + ["-i", str(wavs[-1]), "-map", "0:a:0", "-ar", str(rate)]
+                    else:
+                        args = graph(clips, master, section["start"], section["stop"], rate, offline=True)
+                    options = encoder + _tags(section["title"], artist, album, f"{index}/{len(sections)}")
+                    jobs.export(destination, args, options, duration, cancel, report)
+                    created.append(destination)
+
+            if continuous:
+                report("Assembling ordered continuous album master…")
                 command = FF.copy()
                 for path in wavs:
                     command.extend(["-i", str(path)])
