@@ -8,7 +8,15 @@ import numpy as np
 CACHE = Path.home() / ".cache/fusion-studio"
 KEYS = "C C# D Eb E F F# G Ab A Bb B".split()
 NOTES = [k + s for s in ("", "m") for k in KEYS]
-FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "2"]
+# -filter_complex_threads 1 (not the ffmpeg default of one thread per CPU,
+# and deliberately not 2): on ffmpeg 7.1.6 (Debian 13's CI container),
+# -filter_complex_threads 2 truncates a multi-input acrossfade+loudnorm
+# graph to roughly half its real length -- a confirmed ffmpeg filter-
+# threading bug, not ours (see tests/diag_crossfade.py and
+# tests/test_album_studio.py::test_continuous_master_is_gapless_and_validated,
+# which caught it). Single-threaded filter execution sidesteps that bug and
+# still keeps CPU use bounded and predictable on low-power/fanless hardware.
+FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "1"]
 SAFE = [
     "-protocol_whitelist",
     "file,pipe",

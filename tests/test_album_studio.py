@@ -172,6 +172,12 @@ class AlbumStudioTests(unittest.TestCase):
         crossfade_master = next(Path(path) for path in crossfaded if "Continuous" in path)
         faded_duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
             "format=duration", "-of", "default=nw=1:nk=1", str(crossfade_master)], text=True))
+        # Tight delta deliberately: this is the regression guard for a real
+        # ffmpeg filter-threading bug (engine.FF's -filter_complex_threads)
+        # that silently truncated this exact crossfade+normalize export to
+        # roughly half its length -- see engine.py's comment on FF. .08s
+        # comfortably covers real encoder/container timing jitter while
+        # still catching even a partial truncation.
         self.assertAlmostEqual(faded_duration, 2.1, delta=.08)
 
 
