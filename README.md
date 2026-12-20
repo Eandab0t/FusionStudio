@@ -71,7 +71,9 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 **Mix → Album Maker** opens Album Studio. Import local audio or media referenced by a `.fusion` project, drag tracks into order, edit individual or selected metadata, crop album art, and save a reopenable `.falbum` project. Export creates tagged copies (never rewrites source files), verifies tags and embedded art, and can produce separate tracks, a gapless continuous master, M3U8/CUE files, a portable folder and ZIP. Loudness normalization and optional crossfades apply to the continuous render. **Create from arrangement…** retains the original mix-range renderer. Longer work runs in the background. See the [Album Studio guide](docs/ALBUM_MAKER.md) for format limits and workflow.
 
-Independent local work can also continue together: up to two CPU-heavy jobs run concurrently (one in Eco mode), with per-task cancellation. Project replacement and restart wait for active tasks to finish.
+Independent local work can also continue together: up to two CPU-heavy jobs run concurrently (one in Eco mode), with per-task progress and cancellation in the **Jobs** area. Project replacement and restart wait for active tasks to finish. Media download and conversion jobs have their own queue in the Media workspace.
+
+**Prefabs** is a local catalog and link-out guide for sample sources. It does not download or bundle audio. Import a lawfully obtained local file and keep its source and license information with the catalog entry. CC BY-NC sources are clearly marked as non-commercial only. See the [Prefabs source notes](docs/PREFABS.md).
 
 ## Extensions
 

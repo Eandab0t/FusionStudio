@@ -27,7 +27,7 @@ Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
 END
-install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py kitpack.py stem_dialog.py beatlab.py updates.py jobs.py album_tools.py album_ui.py transport.py acquisition.py manager.py ui_design.py ui_alignment.py ui_smart_sync.py ui_visualizer.py ui_settings.py fusion.py "$root/usr/share/fusion-studio/"
+install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py kitpack.py stem_dialog.py beatlab.py updates.py jobs.py job_ui.py album_tools.py album_ui.py transport.py acquisition.py manager.py ui_design.py ui_alignment.py ui_smart_sync.py ui_visualizer.py ui_settings.py fusion.py "$root/usr/share/fusion-studio/"
 install -Dm644 scripts/diagnostics.py "$root/usr/share/fusion-studio/scripts/diagnostics.py"
 revision=$(git rev-parse --verify HEAD 2>/dev/null || true)
 printf '%s\n' "$revision" > "$root/usr/share/fusion-studio/build-revision"

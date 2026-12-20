@@ -36,6 +36,34 @@ class BackgroundBudget:
 
 
 BACKGROUND = BackgroundBudget()
+_RESERVATION_LOCK = threading.Lock()
+_RESERVATIONS = {}
+
+
+@contextmanager
+def reserve_paths(paths):
+    """Prevent simultaneous jobs from publishing into the same file/folder."""
+    owner = threading.get_ident()
+    keys = {str(Path(path).expanduser().resolve()) for path in paths}
+    with _RESERVATION_LOCK:
+        conflict = next((key for key in keys if key in _RESERVATIONS and
+                         _RESERVATIONS[key][0] != owner), None)
+        if conflict:
+            raise ValueError("Another background job is using this output. Choose another path or wait.")
+        for key in keys:
+            prior = _RESERVATIONS.get(key)
+            _RESERVATIONS[key] = (owner, prior[1] + 1 if prior else 1)
+    try:
+        yield
+    finally:
+        with _RESERVATION_LOCK:
+            for key in keys:
+                prior = _RESERVATIONS.get(key)
+                if prior and prior[0] == owner:
+                    if prior[1] <= 1:
+                        _RESERVATIONS.pop(key, None)
+                    else:
+                        _RESERVATIONS[key] = (owner, prior[1] - 1)
 
 
 def run(cmd, cancel, report, seconds=0, read_summary=False):
@@ -97,7 +125,7 @@ def mix_health(args, total, cancel, report):
     return float(loudness[1]), float(peak[1])
 
 
-def export(path, args, options, total, cancel, report):
+def _export_reserved(path, args, options, total, cancel, report):
     path = Path(path)
     if path.exists():
         raise ValueError("Choose an unused filename to protect existing media.")
@@ -122,6 +150,11 @@ def export(path, args, options, total, cancel, report):
                         path.unlink(missing_ok=True)
                         raise
     return []
+
+
+def export(path, args, options, total, cancel, report):
+    with reserve_paths([path]):
+        return _export_reserved(path, args, options, total, cancel, report)
 
 
 STEM_QUALITIES = ("Fast", "Balanced", "High")

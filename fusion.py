@@ -11,6 +11,7 @@ import album_tools
 from stem_dialog import StemSeparationDialog
 from ui_design import TOKENS, icon
 from transport import Playback, Output
+from job_ui import JobsDialog
 
 
 colors = TOKENS["track_colors"]
@@ -693,6 +694,7 @@ class Timeline(QWidget):
 class Studio(QMainWindow):
     progress = pyqtSignal(str)
     done = pyqtSignal(object)
+    jobProgress = pyqtSignal(object)
     updateResult = pyqtSignal(str, bool)
 
     def __init__(self):
@@ -1039,9 +1041,15 @@ class Studio(QMainWindow):
         self.msg.setTextFormat(Qt.PlainText)
         self.cancelBtn = button("Cancel task", self._cancelLatestJob)
         self.cancelBtn.hide()
-        layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn))
+        self.jobsBtn = button("Jobs", self.showJobs)
+        self.jobsBtn.setObjectName("action-jobs")
+        self.jobsBtn.setToolTip("View progress and cancel individual background jobs")
+        layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn, self.jobsBtn))
         self.progress.connect(self.msg.setText)
         self.done.connect(self.finish)
+        self.jobProgress.connect(self._updateJobProgress)
+        self._job_history = []
+        self._job_center = None
         self.commands = {
             "Play / Pause": ("Space", self.play),
             "Split at cursor": ("S", self.cut),
@@ -2483,25 +2491,79 @@ class Studio(QMainWindow):
             self._job_cancel = cancellable[-1]["cancel"]
         else:
             self._job_cancel = threading.Event()
+        self.jobsBtn.setText("Jobs · " + str(len(self._jobs)))
+        self._syncJobCenter()
+
+    def _jobRecords(self):
+        records = {}
+        for key, job in self._jobs.items():
+            records[key] = {"label": job["label"], "status": job.get("status", "Queued"),
+                            "detail": job.get("detail", job.get("status", "Queued")),
+                            "progress": job.get("progress"), "cancellable": job["cancellable"]}
+        records.update({-item["key"]: item for item in self._job_history})
+        return records
+
+    def _syncJobCenter(self):
+        if self._job_center is not None:
+            self._job_center.sync(self._jobRecords(), self.cancelJob)
+
+    def showJobs(self):
+        if self._job_center is None:
+            self._job_center = JobsDialog(self)
+        self._syncJobCenter()
+        self._job_center.show()
+        self._job_center.raise_()
+        self._job_center.activateWindow()
+
+    def cancelJob(self, key):
+        task = self._jobs.get(key)
+        if task and task["cancellable"]:
+            task["status"] = "Cancelling"
+            task["detail"] = "Cancellation requested"
+            task["cancel"].set()
+            self.msg.setText("Cancelling " + task["label"] + "…")
+            self._syncJobCenter()
+
+    def _updateJobProgress(self, payload):
+        key, text = payload
+        task = self._jobs.get(key)
+        if task is None:
+            return
+        import re
+        match = re.search(r"(\d{1,3})%", text)
+        task["status"] = "Running"
+        task["detail"] = text
+        task["progress"] = min(100, int(match.group(1))) if match else None
+        self._syncJobCenter()
+
+    def _reportJobProgress(self, text):
+        key = getattr(self._job_context, "key", None)
+        if key is not None:
+            self.jobProgress.emit((key, str(text)))
+        self.progress.emit(str(text))
 
     def job(self, fn, callback, cancellable=False, finished=None, label="task"):
         self._job_sequence += 1
         key = self._job_sequence
         cancel = threading.Event()
         self._jobs[key] = dict(cancel=cancel, callback=callback, finished=finished,
-                               cancellable=cancellable, label=label)
+                               cancellable=cancellable, label=label, status="Queued",
+                               progress=0, detail="Waiting for a processing slot")
         self._refreshJobControls()
         self.msg.setText(f"{len(self._jobs)} background task(s) • editing remains available")
 
         def worker():
             self._job_context.cancel = cancel
+            self._job_context.key = key
             try:
                 with jobs.BACKGROUND.slot(cancel):
+                    self.jobProgress.emit((key, "Running"))
                     result = fn()
             except Exception as exc:
                 result = exc
             finally:
                 self._job_context.cancel = None
+                self._job_context.key = None
             self.done.emit((key, result))
 
         self._job_pool.submit(worker)
@@ -2518,21 +2580,30 @@ class Studio(QMainWindow):
         self._refreshJobControls()
         try:
             if task["cancel"].is_set():
+                status, detail = "Cancelled", "Cancelled"
                 if self.diagnostic is not None:
                     self.diagnostic.count("editor_jobs_cancelled")
                 self.msg.setText(task["label"].capitalize() + " cancelled")
             elif isinstance(result, Exception):
+                status, detail = "Failed", str(result).splitlines()[0][:140]
                 if self.diagnostic is not None:
                     self.diagnostic.count("editor_jobs_failed")
                 self.msg.setText(task["label"].capitalize() + " failed")
                 QMessageBox.warning(self, "Processing failed", str(result))
             else:
+                status, detail = "Completed", "Finished successfully"
                 task["callback"](result)
                 self.msg.setText("Done" if not self._jobs else
                                  f"{len(self._jobs)} background task(s) still running")
                 if load and self.diagnostic is load[0]:
                     load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
         finally:
+            self._job_history.insert(0, {"key": key, "label": task["label"],
+                                         "status": status, "detail": detail,
+                                         "progress": 100 if status == "Completed" else task.get("progress"),
+                                         "cancellable": False})
+            self._job_history = self._job_history[:8]
+            self._syncJobCenter()
             if task["finished"]:
                 task["finished"](result)
             if self._jobs:
@@ -2806,7 +2877,7 @@ class Studio(QMainWindow):
             for i, p in enumerate(paths):
                 if self.cancel.is_set():
                     break
-                self.progress.emit(f"Analyzing {i+1}/{len(paths)}  •  {Path(p).name}")
+                self._reportJobProgress(f"Analyzing {i+1}/{len(paths)}  •  {Path(p).name}")
                 try:
                     results.append(analyze(p, mode == "refresh", self.cancel))
                 except Exception as e:
@@ -2909,7 +2980,7 @@ class Studio(QMainWindow):
 
         self.job(
             lambda: jobs.separate(
-                c["path"], mode, quality, self.cancel, self.progress.emit, reuse_cache
+                c["path"], mode, quality, self.cancel, self._reportJobProgress, reuse_cache
             ),
             ready,
             True,
@@ -3045,7 +3116,7 @@ class Studio(QMainWindow):
             lambda: album_tools.render_album(
                 plan["folder"], plan["format"], plan["rate"], plan["bitrate"],
                 plan["album"], plan["artist"], plan["sections"], snapshot,
-                master, plan["tracks"], plan["continuous"], self.cancel, self.progress.emit,
+                master, plan["tracks"], plan["continuous"], self.cancel, self._reportJobProgress,
             ),
             completed,
             True,
@@ -3075,7 +3146,7 @@ class Studio(QMainWindow):
             )
 
         self.job(
-            lambda: jobs.mix_health(args, total, self.cancel, self.progress.emit),
+            lambda: jobs.mix_health(args, total, self.cancel, self._reportJobProgress),
             complete,
             True,
         )
@@ -3135,7 +3206,7 @@ class Studio(QMainWindow):
         }[ext]
         self.job(
             lambda: jobs.export(
-                dest, args, opts, z - a, self.cancel, self.progress.emit
+                dest, args, opts, z - a, self.cancel, self._reportJobProgress
             ),
             lambda _: self.msg.setText("Exported " + dest),
             True,

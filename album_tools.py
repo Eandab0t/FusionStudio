@@ -328,7 +328,7 @@ def write_tags(path, values, artwork=None):
     return read_tags(path)
 
 
-def export_album_files(album_data, destination, cancel, report, make_zip=False,
+def _export_album_files(album_data, destination, cancel, report, make_zip=False,
                        playlist=True, cue=False, continuous=False, normalize=False,
                        crossfade=0.0, master_format="wav"):
     """Copy source streams, add tags to copies, and write portable playlist files."""
@@ -475,6 +475,14 @@ def export_album_files(album_data, destination, cancel, report, make_zip=False,
         raise
 
 
+def export_album_files(album_data, destination, cancel, report, make_zip=False,
+                       playlist=True, cue=False, continuous=False, normalize=False,
+                       crossfade=0.0, master_format="wav"):
+    with jobs.reserve_paths([destination]):
+        return _export_album_files(album_data, destination, cancel, report, make_zip,
+                                  playlist, cue, continuous, normalize, crossfade, master_format)
+
+
 def _cue(value):
     return str(value).replace('"', "'").replace("\r", " ").replace("\n", " ")[:160]
 
@@ -542,7 +550,7 @@ def _tags(title, artist, album, track=None):
     return args
 
 
-def render_album(folder, ext, rate, bitrate, album, artist, sections, clips,
+def _render_album(folder, ext, rate, bitrate, album, artist, sections, clips,
                  master, tracks, continuous, cancel, report):
     """Render an ordered track set and optionally one gapless continuous master."""
     folder = Path(folder).expanduser().resolve()
@@ -621,3 +629,10 @@ def render_album(folder, ext, rate, bitrate, album, artist, sections, clips,
                 if cancel.is_set():
                     path.unlink(missing_ok=True)
         raise
+
+
+def render_album(folder, ext, rate, bitrate, album, artist, sections, clips,
+                 master, tracks, continuous, cancel, report):
+    with jobs.reserve_paths([folder]):
+        return _render_album(folder, ext, rate, bitrate, album, artist, sections,
+                             clips, master, tracks, continuous, cancel, report)
