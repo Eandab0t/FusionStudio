@@ -22,7 +22,7 @@ Architecture: amd64
 Section: sound
 Priority: optional
 Maintainer: Fusion Studio Development <development@fusion.invalid>
-Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, python3-mutagen, ffmpeg (>= 7), libsdl2-2.0-0, ca-certificates, fonts-dejavu-core
+Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, python3-mutagen, libqt5svg5, ffmpeg (>= 7), libsdl2-2.0-0, ca-certificates, fonts-dejavu-core
 Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
