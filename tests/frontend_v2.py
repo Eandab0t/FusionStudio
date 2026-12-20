@@ -77,14 +77,18 @@ window.showBeatLab()
 lab = window.beatPage
 lab.toggle_hit(0, 0)
 lab.mode.setCurrentIndex(4)
-assert lab.arrangement_step(17) == 16
-assert lab.arrange_take("A", 16)
-assert "0:16" in lab.pattern["hits"]
+assert lab.arrangement_bar(17) == 17
+assert lab.arrange_take("A", 0, 0)
+lab.song_bars.setValue(20)
+assert lab.arrange_take("A", 18, 1)
+from song_arrangement import expand_arrangement
+song = expand_arrangement(lab.pattern)
+assert song["bars"] == 20 and "3:288" in song["hits"]
 if capture and window.devicePixelRatioF() == 1:
     QTest.qWait(30)
     assert window.grab().save(str(Path(capture) / "FusionStudio-V2-BeatLab.png"))
 lab.restore(lab.history, lab.future)
-assert "0:16" not in lab.pattern["hits"]
+assert len(lab.pattern["song_arrangement"]["blocks"]) == 1
 window.showStudio()
 assert not lab.sampler.timer.isActive()
 

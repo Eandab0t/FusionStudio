@@ -162,3 +162,32 @@ while studio.busy and time.monotonic() < deadline:
     QTest.qWait(20)
 assert studio.d["beat_patterns"][linked["beat_pattern"]] == composition
 print("Composition: A minor bass, edited polyphonic chords, sample chopping, export and reopen passed")
+
+# Build a 22-bar song from two linked blocks and persist it through the real project loader.
+from song_arrangement import expand_arrangement
+dialog.mode.setCurrentIndex(4)
+assert dialog.arrange_take("A", 0, 0)
+dialog.song_bars.setValue(20)
+assert dialog.arrange_take("A", 18, 1)
+dialog.store()
+arranged_id = dialog.pattern["id"]
+studio.save()
+studio.load(str(project))
+deadline = time.monotonic() + 12
+while studio.busy and time.monotonic() < deadline:
+    QTest.qWait(20)
+restored = studio.d["beat_patterns"][arranged_id]
+assert restored["song_arrangement"]["bars"] == 22
+assert len(restored["song_arrangement"]["blocks"]) == 2
+assert expand_arrangement(restored)["bars"] == 22
+dialog.output("timeline")
+deadline = time.monotonic() + 20
+while (studio.busy or dialog.pending) and time.monotonic() < deadline:
+    QTest.qWait(20)
+song_clip = studio.d["clips"][-1]
+assert song_clip.get("beat_pattern") == arranged_id
+assert studio.d["beat_patterns"][arranged_id]["song_arrangement"]["bars"] == 22
+song_media = studio.media[song_clip["path"]]
+expected_seconds = 22 * 4 * 60 / 174
+assert abs(song_media["duration"] - expected_seconds) < 1 / RATE
+print("Beat Lab: 22-bar song saved, reopened and rendered into the Studio timeline")

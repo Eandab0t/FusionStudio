@@ -126,14 +126,26 @@ pattern = studio.d["beat_patterns"][studio.d["clips"][-1]["beat_pattern"]]
 assert len(pattern["pad_banks"]["A"]) == 16 and pattern["takes"]["B"]["hits"]
 from kitpack import export_kit, import_kit
 kit_file = Path(profile.name) / "reusable.fskit"
+pad_number = min(map(int, pattern["pad_banks"]["A"]))
+kit_pattern = {"name": "Starter", "slot": "A", "bank": "A", "bpm": 165, "bars": 1,
+               "events": [{"pad": pad_number, "step": 0, "velocity": 1.0, "bank": "A"}]}
+kit_song = {"version": 1, "bars": 20, "tracks": ["Main", "Layer"],
+            "loop_start": 0, "loop_end": 20,
+            "blocks": [{"id": "block-a", "slot": "A", "track": 0,
+                        "start_bar": 19, "length_bars": 1}]}
 export_kit(kit_file, {"name": "UI round trip", "creator": "Test"},
            {"A": {"name": "Fixture", "pads": pattern["pad_banks"]["A"]}},
-           [{"name": "Starter", "bank": "A", "bpm": 165, "bars": 1,
-             "events": [{"pad": 8, "step": 0, "velocity": 1.0}]}])
+           [kit_pattern], kit_song)
 pads.install_kit(import_kit(kit_file, Path(profile.name) / "kits"))
 assert pads.kit_pattern.isEnabled() and pads.kit_pattern.currentText() == "Starter"
 pads.load_kit_pattern()
 ready()
 assert dialog.pattern["hits"] and dialog.pattern["bpm"] == 165
-print("Portable kit UI: import, bank installation and editable starter pattern passed")
+assert pads.kit_song.isEnabled()
+pads.load_kit_song()
+assert dialog.pattern["song_arrangement"]["bars"] == 20
+from song_arrangement import expand_arrangement
+expanded = expand_arrangement(dialog.pattern)
+assert expanded["bars"] == 20 and any(key.endswith(":304") for key in expanded["hits"])
+print("Portable kit UI: import, bank installation, editable pattern and 20-bar song passed")
 print("MPC sampler: imported 16 pads, drag/drop, recording, focus guards, BPM, banks, chords, timeline, and reopen passed")

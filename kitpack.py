@@ -6,6 +6,8 @@ from pathlib import Path, PurePosixPath
 import tempfile
 import zipfile
 
+MAX_ARRANGEMENT_BARS = 32
+
 FORMAT = "fusion-studio-kit"
 VERSION = 1
 MAX_FILES = 256
@@ -72,6 +74,11 @@ def _events(pattern):
             raise ValueError("Kit pattern reverse flag must be boolean.")
         normalized = {"pad": event["pad"], "step": event["step"],
                       "velocity": float(velocity)}
+        event_bank = event.get("bank")
+        if event_bank is not None:
+            if not isinstance(event_bank, str) or event_bank not in tuple("ABCDE"):
+                raise ValueError("Invalid event bank.")
+            normalized["bank"] = event_bank
         if reverse:
             normalized["reverse"] = True
         events.append(normalized)
@@ -81,7 +88,51 @@ def _events(pattern):
     bank = pattern.get("bank", "A")
     if not isinstance(bank, str) or bank not in tuple("ABCDE"):
         raise ValueError("Invalid kit pattern bank.")
-    return {"name": name, "bpm": float(bpm), "bars": bars, "bank": bank, "events": events}
+    normalized = {"name": name, "bpm": float(bpm), "bars": bars, "bank": bank, "events": events}
+    slot = pattern.get("slot")
+    if slot is not None:
+        if not isinstance(slot, str) or slot not in tuple("ABCDEF"):
+            raise ValueError("Invalid kit take slot.")
+        normalized["slot"] = slot
+    return normalized
+
+
+def _song_arrangement(value, patterns):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or value.get("version") != 1:
+        raise ValueError("Invalid kit song arrangement.")
+    bars, tracks, blocks = value.get("bars"), value.get("tracks"), value.get("blocks")
+    if (type(bars) is not int or not 1 <= bars <= MAX_ARRANGEMENT_BARS or
+            not isinstance(tracks, list) or not 1 <= len(tracks) <= 8 or
+            any(not isinstance(name, str) or not name.strip() or len(name) > 64 for name in tracks) or
+            not isinstance(blocks, list) or len(blocks) > 1024):
+        raise ValueError("Kit song arrangement exceeds safe limits.")
+    available = {item.get("slot") for item in patterns if item.get("slot")}
+    normalized, seen, occupied = [], set(), set()
+    for block in blocks:
+        if not isinstance(block, dict):
+            raise ValueError("Kit arrangement has an invalid block.")
+        ident, slot = block.get("id"), block.get("slot")
+        track, start, length = block.get("track"), block.get("start_bar"), block.get("length_bars")
+        if (not isinstance(ident, str) or not ident or ident in seen or slot not in available or
+                type(track) is not int or not 0 <= track < len(tracks) or
+                type(start) is not int or type(length) is not int or not 1 <= length <= 16 or
+                start < 0 or start + length > bars):
+            raise ValueError("Kit arrangement has an invalid take reference or block range.")
+        for bar in range(start, start + length):
+            key = (track, bar)
+            if key in occupied:
+                raise ValueError("Kit arrangement blocks overlap on one track.")
+            occupied.add(key)
+        seen.add(ident)
+        normalized.append({"id": ident, "slot": slot, "track": track,
+                           "start_bar": start, "length_bars": length})
+    start, end = value.get("loop_start", 0), value.get("loop_end", bars)
+    if type(start) is not int or type(end) is not int or not 0 <= start < end <= bars:
+        raise ValueError("Kit arrangement loop is outside the timeline.")
+    return {"version": 1, "bars": bars, "tracks": tracks[:], "blocks": normalized,
+            "loop_start": start, "loop_end": end}
 
 
 def _zip_path(path, files):
@@ -103,7 +154,7 @@ def _zip_path(path, files):
     return rel
 
 
-def export_kit(filename, metadata, banks, patterns=()):
+def export_kit(filename, metadata, banks, patterns=(), arrangement=None):
     """Write a portable kit; samples are stored once by content hash."""
     files, entries = {}, {}
     if not isinstance(banks, dict) or not 1 <= len(banks) <= 5:
@@ -126,12 +177,18 @@ def export_kit(filename, metadata, banks, patterns=()):
     kit_patterns = [_events(p) for p in patterns]
     if len(kit_patterns) > 32:
         raise ValueError("A kit can include at most 32 starter patterns.")
+    pattern_slots = [item["slot"] for item in kit_patterns if item.get("slot")]
+    if len(set(pattern_slots)) != len(pattern_slots):
+        raise ValueError("A kit cannot contain duplicate A–F take slots.")
+    song = _song_arrangement(arrangement, kit_patterns)
     meta = {key: str(metadata.get(key, ""))[:500] for key in
             ("name", "creator", "description", "source_attribution", "license")}
     if not meta["name"]:
         raise ValueError("Kit name is required.")
     manifest = {"format": FORMAT, "version": VERSION, "kit": meta,
                 "banks": entries, "patterns": kit_patterns}
+    if song is not None:
+        manifest["arrangement"] = song
     destination = Path(filename).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp = None
@@ -206,6 +263,10 @@ def import_kit(filename, destination):
         if not isinstance(patterns, list) or len(patterns) > 32:
             raise ValueError("Kit patterns are invalid.")
         patterns = [_events(p) for p in patterns]
+        pattern_slots = [item["slot"] for item in patterns if item.get("slot")]
+        if len(set(pattern_slots)) != len(pattern_slots):
+            raise ValueError("Kit contains duplicate A–F take slots.")
+        arrangement = _song_arrangement(manifest.get("arrangement"), patterns)
         for rel, info in ((n, by_name[n]) for n in referenced):
             if not rel.lower().endswith((".wav", ".wave")):
                 raise ValueError("Portable kit samples must be WAV files.")
@@ -251,4 +312,5 @@ def import_kit(filename, destination):
             loaded[bank] = {"name": str(definition.get("name", bank))[:120], "pads": rows}
         meta = {key: str(metadata.get(key, ""))[:500] for key in
                 ("name", "creator", "description", "source_attribution", "license")}
-        return {"kit": meta, "banks": loaded, "patterns": patterns}
+        return {"kit": meta, "banks": loaded, "patterns": patterns,
+                "arrangement": arrangement}

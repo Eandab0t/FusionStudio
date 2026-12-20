@@ -16,6 +16,9 @@ from PyQt5.QtWidgets import (
 
 from engine import FF, SAFE, analyze, clip, uid
 from sampler import PAD_MIME, Sampler, pad_pcm, read_pad_samples
+from song_arrangement import (MAX_SONG_BARS, MAX_TRACKS, add_block,
+                              ensure_arrangement, expand_arrangement, take_sources,
+                              validate_arrangement)
 
 RATE = 44100
 PRESETS = {
@@ -123,9 +126,11 @@ def sample(lane):
 def render(pattern, destination, cancel=None, metronome=False):
     bpm, bars, swing = pattern["bpm"], pattern["bars"], pattern["swing"]
     lanes = pattern["lanes"]
-    if (pattern["version"] != 1 or not 30 <= bpm <= 300 or not 1 <= bars <= 16
+    if (pattern["version"] != 1 or not 30 <= bpm <= 300 or not 1 <= bars <= MAX_SONG_BARS
             or not 0 <= swing <= 0.5 or not 1 <= len(lanes) <= 48):
         raise ValueError("Unsupported beat pattern.")
+    if not isinstance(pattern.get("hits"), dict) or len(pattern["hits"]) > 16384:
+        raise ValueError("Beat pattern contains too many events to render safely.")
     step_frames = RATE * 15 / bpm
     total_steps = bars * steps_per_bar(pattern)
     frame_count = round(step_frames * total_steps)
@@ -237,6 +242,7 @@ BRICK_MIME = "application/x-fusion-rhythm-brick"
 SOUND_MIME = "application/x-fusion-sound"
 TAKE_MIME = "application/x-fusion-take"
 HIT_MIME = "application/x-fusion-hit"
+BLOCK_MIME = "application/x-fusion-song-block"
 
 
 class DragList(QListWidget):
@@ -270,20 +276,41 @@ class Steps(QTableWidget):
             lab.restore(lab.future, lab.history)
             return
         if event.matches(QKeySequence.Copy):
+            if lab.mode.currentIndex() == 4:
+                lab.copy_song_block()
+                return
             lab.copy_blocks()
             return
         if event.matches(QKeySequence.Paste):
+            if lab.mode.currentIndex() == 4:
+                lab.paste_song_block()
+                return
             lab.paste_blocks()
             return
         if event.modifiers() == Qt.AltModifier and event.key() in (Qt.Key_Left, Qt.Key_Right):
+            if lab.mode.currentIndex() == 4:
+                block = lab.selected_song_block()
+                if block:
+                    lab.move_song_block(block["id"], block["track"],
+                                        block["start_bar"] + (-1 if event.key() == Qt.Key_Left else 1))
+                return
             lab.move_blocks(-1 if event.key() == Qt.Key_Left else 1)
             return
         if event.key() == Qt.Key_Delete:
             lab.delete_blocks()
             return
         if event.key() == Qt.Key_D and event.modifiers() == Qt.ControlModifier:
+            if lab.mode.currentIndex() == 4:
+                lab.duplicate_song_block()
+                return
             lab.copy_blocks()
             lab.paste_blocks(offset=True)
+            return
+        if lab.mode.currentIndex() == 4 and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            if event.key() == Qt.Key_Space:
+                lab.play_pause()
+            else:
+                lab.output("preview")
             return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.currentIndex().isValid():
             self.lab.toggle_hit(self.currentRow(), self.currentColumn())
@@ -293,6 +320,14 @@ class Steps(QTableWidget):
     def startDrag(self, actions):
         entry = self.currentIndex()
         if self.lab.mode.currentIndex() != 4 or not entry.isValid():
+            return
+        block = self.lab.selected_song_block()
+        if block is not None:
+            mime = QMimeData()
+            mime.setData(BLOCK_MIME, block["id"].encode())
+            drag = QDrag(self)
+            drag.setMimeData(mime)
+            drag.exec_(Qt.MoveAction)
             return
         location = f"{entry.row()}:{entry.column()}"
         if location not in self.lab.pattern["hits"]:
@@ -304,7 +339,8 @@ class Steps(QTableWidget):
         drag.exec_(Qt.MoveAction)
 
     def dragEnterEvent(self, event):
-        if any(event.mimeData().hasFormat(kind) for kind in (BRICK_MIME, SOUND_MIME, PAD_MIME, TAKE_MIME, HIT_MIME)):
+        if any(event.mimeData().hasFormat(kind) for kind in
+               (BRICK_MIME, SOUND_MIME, PAD_MIME, TAKE_MIME, HIT_MIME, BLOCK_MIME)):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
@@ -318,10 +354,15 @@ class Steps(QTableWidget):
             return
         column = index.column()
         if lab.mode.currentIndex() == 4:
-            column = lab.arrangement_step(column)
+            column = lab.arrangement_bar(column)
             take = bytes(event.mimeData().data(TAKE_MIME)).decode(errors="replace")
             if take and event.source() is lab.takes:
-                if lab.arrange_take(take, column):
+                if lab.arrange_take(take, column, index.row()):
+                    event.acceptProposedAction()
+                return
+            block_id = bytes(event.mimeData().data(BLOCK_MIME)).decode(errors="replace")
+            if block_id and event.source() is self:
+                if lab.move_song_block(block_id, index.row(), column):
                     event.acceptProposedAction()
                 return
             if event.source() is self and event.mimeData().hasFormat(HIT_MIME):
@@ -358,6 +399,7 @@ class BeatLab(QDialog):
         self.pending = False
         self.paused = False
         self.copied = []
+        self.copied_song_block = None
         self.jam_snapshot = None
         self.studio = studio
         self.insert_at = studio.posn
@@ -445,11 +487,19 @@ class BeatLab(QDialog):
         self.takes.setAccessibleName("Drag pattern takes to the arrangement")
         self.takes.hide()
         self.arrange_snap = QComboBox()
-        self.arrange_snap.addItems(["Step", "Beat", "Bar"])
+        self.arrange_snap.addItems(["Bar", "2 bars", "4 bars"])
         self.arrange_snap.setCurrentText("Bar")
-        self.arrange_options = row(QLabel("Arrange snap"), self.arrange_snap,
-                                   button("Shorter", lambda: self.resize_blocks(-1)),
-                                   button("Longer", lambda: self.resize_blocks(1)))
+        self.song_bars = spin(1, MAX_SONG_BARS, 16, self.set_song_bars, 0)
+        self.loop_start = spin(1, MAX_SONG_BARS, 1, lambda v: self.set_song_loop(start=v-1), 0)
+        self.loop_end = spin(1, MAX_SONG_BARS, 16, lambda v: self.set_song_loop(end=v), 0)
+        self.arrange_options = row(QLabel("Song snap"), self.arrange_snap,
+                                   QLabel("Bars"), self.song_bars,
+                                   button("+ Track", self.add_song_track),
+                                   QLabel("Loop"), self.loop_start, QLabel("to"), self.loop_end,
+                                   button("− Block", lambda: self.resize_song_block(-1)),
+                                   button("+ Block", lambda: self.resize_song_block(1)),
+                                   button("Duplicate", self.duplicate_song_block),
+                                   button("Delete", self.delete_song_block))
         self.arrange_options.hide()
         layout.addWidget(self.arrange_options)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -586,6 +636,12 @@ class BeatLab(QDialog):
         if (index := self.lane_picker.findData(selection)) >= 0:
             self.lane_picker.setCurrentIndex(index)
         self.lane_picker.blockSignals(False)
+        if self.mode.currentIndex() == 4:
+            self.redraw_arrangement()
+            self.draw_waveform()
+            self.sampler.refresh()
+            return
+        self.table.clearSpans()
         self.table.setRowCount(24 if piano else len(self.pattern["lanes"]))
         bar = steps_per_bar(self.pattern)
         _, division = meter(self.pattern)
@@ -647,39 +703,215 @@ class BeatLab(QDialog):
         if index == 2:
             self.choose_instrument(index)
 
-    def arrangement_step(self, column):
-        _, division = meter(self.pattern)
-        quantum = {"Step": 1, "Beat": division, "Bar": steps_per_bar(self.pattern)}
-        step = quantum[self.arrange_snap.currentText()]
-        return column // step * step
+    def arrangement_bar(self, column):
+        snap = {"Bar": 1, "2 bars": 2, "4 bars": 4}[self.arrange_snap.currentText()]
+        return max(0, int(column) // snap * snap)
 
-    def arrange_take(self, slot, column):
-        if slot not in "ABCDEF" or len(slot) != 1:
-            return False
-        if slot == self.pattern.get("active_take", "A"):
-            take = self.pattern
-        else:
-            take = self.pattern.get("takes", {}).get(slot)
-        if not take or not take["hits"]:
-            self.note.setText("Save or record some hits in this take first.")
-            return False
-        width = steps_per_bar(self.pattern)
-        needed = column // width + take["bars"]
-        if needed > 16:
-            self.note.setText("An arrangement can contain up to 16 bars.")
-            return False
-        cells = {}
-        for key, hit in take["hits"].items():
-            lane, position = map(int, key.split(":"))
-            cells[f"{lane}:{position+column}"] = copy.deepcopy(hit)
-        if self.pattern["hits"].keys() & cells.keys():
-            self.note.setText("Move the take to a free position on its lanes.")
+    def redraw_arrangement(self):
+        arrangement = ensure_arrangement(self.pattern)
+        self.table.clearSpans()
+        self.table.setRowCount(len(arrangement["tracks"]))
+        self.table.setColumnCount(arrangement["bars"])
+        self.table.setVerticalHeaderLabels(arrangement["tracks"])
+        self.table.setHorizontalHeaderLabels([f"Bar {i + 1}" for i in range(arrangement["bars"])])
+        self.table.horizontalHeader().setDefaultSectionSize(max(54, self.table.horizontalHeader().defaultSectionSize()))
+        self.table.setUpdatesEnabled(False)
+        sources = take_sources(self.pattern)
+        loop_start, loop_end = arrangement["loop_start"], arrangement["loop_end"]
+        for track in range(len(arrangement["tracks"])):
+            for bar in range(arrangement["bars"]):
+                item = QTableWidgetItem("" if bar % 4 else "·")
+                inside = loop_start <= bar < loop_end
+                color = "#263431" if inside and bar % 4 else "#20222a" if bar % 4 else "#292b36"
+                item.setBackground(QColor(color))
+                item.setData(Qt.AccessibleTextRole, f"{arrangement['tracks'][track]}, bar {bar + 1}, "
+                             f"{'inside loop, ' if inside else ''}empty")
+                self.table.setItem(track, bar, item)
+        for block in arrangement["blocks"]:
+            slot = block["slot"]
+            source = sources.get(slot, {})
+            missing = not source or not source.get("hits") or self.pattern.get("take_ids", {}).get(slot) != block.get("take_id")
+            item = QTableWidgetItem(f"{slot} · {source.get('name', 'Missing take')}"[:28])
+            item.setBackground(QColor("#514276" if not missing else "#63383c"))
+            item.setForeground(QColor("#E4E5EC"))
+            status = "missing or empty take" if missing else f"{block['length_bars']} bars"
+            item.setToolTip(f"Take {slot} · bar {block['start_bar'] + 1} · {status}. Drag to move; use block controls to resize.")
+            item.setData(Qt.UserRole, block["id"])
+            item.setData(Qt.AccessibleTextRole, f"Take {slot}, {status}, track {block['track'] + 1}, bar {block['start_bar'] + 1}")
+            row, column = block["track"], block["start_bar"]
+            self.table.setItem(row, column, item)
+            if block["length_bars"] > 1:
+                self.table.setSpan(row, column, 1, block["length_bars"])
+        self.table.setUpdatesEnabled(True)
+        for field, value in ((self.song_bars, arrangement["bars"]),
+                             (self.loop_start, arrangement["loop_start"] + 1),
+                             (self.loop_end, arrangement["loop_end"])):
+            field.blockSignals(True)
+            field.setValue(value)
+            field.blockSignals(False)
+
+    def arrange_take(self, slot, column, track=0):
+        candidate = copy.deepcopy(self.pattern)
+        try:
+            ensure_arrangement(candidate)
+            block = add_block(candidate, slot, track, self.arrangement_bar(column))
+        except (ValueError, IndexError) as error:
+            self.note.setText(str(error))
             return False
         self.remember()
-        self.pattern["bars"] = max(needed, self.pattern["bars"])
-        self.pattern["hits"].update(cells)
+        self.pattern = candidate
+        self.redraw()
+        self.table.setCurrentCell(track, block["start_bar"])
+        return True
+
+    def selected_song_block(self):
+        arrangement = self.pattern.get("song_arrangement", {})
+        row, column = self.table.currentRow(), self.table.currentColumn()
+        return next((block for block in arrangement.get("blocks", [])
+                     if block.get("track") == row and
+                     block.get("start_bar", 0) <= column < block.get("start_bar", 0) + block.get("length_bars", 0)), None)
+
+    def copy_song_block(self):
+        block = self.selected_song_block()
+        self.copied_song_block = copy.deepcopy(block) if block else None
+
+    def paste_song_block(self):
+        source = self.copied_song_block
+        arrangement = self.pattern.get("song_arrangement")
+        track, start = self.table.currentRow(), self.table.currentColumn()
+        if source is None or arrangement is None or not 0 <= track < len(arrangement["tracks"]):
+            return
+        duplicate = {**source, "id": uid(), "track": track, "start_bar": start}
+        end = start + duplicate["length_bars"]
+        if end > MAX_SONG_BARS:
+            self.note.setText(f"Song timeline cannot exceed {MAX_SONG_BARS} bars.")
+            return
+        candidate = copy.deepcopy(arrangement)
+        if end > candidate["bars"]:
+            candidate["bars"] = end
+            candidate["loop_end"] = end
+        candidate["blocks"].append(duplicate)
+        try:
+            validate_arrangement(candidate, self.pattern.get("take_ids"), self.pattern.get("id"))
+        except ValueError as error:
+            self.note.setText(str(error))
+            return
+        self.remember()
+        self.pattern["song_arrangement"] = candidate
+        self.redraw()
+
+    def add_song_track(self):
+        arrangement = ensure_arrangement(self.pattern)
+        if len(arrangement["tracks"]) >= MAX_TRACKS:
+            self.note.setText(f"A song can contain up to {MAX_TRACKS} tracks.")
+            return
+        self.remember()
+        arrangement["tracks"].append(f"Track {len(arrangement['tracks']) + 1}")
+        self.redraw()
+
+    def set_song_bars(self, value):
+        arrangement = self.pattern.get("song_arrangement")
+        if arrangement is None:
+            return
+        value = int(value)
+        if value < max((b["start_bar"] + b["length_bars"] for b in arrangement["blocks"]), default=1):
+            self.note.setText("Remove or shorten blocks past the new song end first.")
+            self.redraw()
+            return
+        if arrangement["bars"] == value:
+            return
+        self.remember()
+        arrangement["bars"] = value
+        arrangement["loop_end"] = min(max(arrangement["loop_end"], 1), value)
+        arrangement["loop_start"] = min(arrangement["loop_start"], arrangement["loop_end"] - 1)
+        self.redraw()
+
+    def set_song_loop(self, start=None, end=None):
+        arrangement = self.pattern.get("song_arrangement")
+        if arrangement is None:
+            return
+        new_start = arrangement["loop_start"] if start is None else int(start)
+        new_end = arrangement["loop_end"] if end is None else int(end)
+        if not 0 <= new_start < new_end <= arrangement["bars"]:
+            self.note.setText("Loop end must be after loop start and within the song.")
+            self.redraw()
+            return
+        if (new_start, new_end) != (arrangement["loop_start"], arrangement["loop_end"]):
+            self.remember()
+            arrangement["loop_start"], arrangement["loop_end"] = new_start, new_end
+            self.redraw()
+
+    def move_song_block(self, block_id, track, start_bar):
+        arrangement = self.pattern.get("song_arrangement")
+        block = next((b for b in arrangement.get("blocks", []) if b.get("id") == block_id), None) if arrangement else None
+        if block is None or not 0 <= track < len(arrangement["tracks"]):
+            return False
+        start_bar = self.arrangement_bar(start_bar)
+        moved = {**block, "track": track, "start_bar": start_bar}
+        if start_bar + moved["length_bars"] > arrangement["bars"]:
+            self.note.setText("Add song bars before moving this block there.")
+            return False
+        candidate = copy.deepcopy(arrangement)
+        candidate["blocks"] = [moved if item["id"] == block_id else item for item in candidate["blocks"]]
+        try:
+            validate_arrangement(candidate, self.pattern.get("take_ids"), self.pattern.get("id"))
+        except ValueError as error:
+            self.note.setText(str(error))
+            return False
+        self.remember()
+        block.update(track=track, start_bar=start_bar)
         self.redraw()
         return True
+
+    def resize_song_block(self, delta):
+        block = self.selected_song_block()
+        if block is None:
+            self.note.setText("Select a song block first.")
+            return
+        length = block["length_bars"] + int(delta)
+        if not 1 <= length <= 16 or block["start_bar"] + length > self.pattern["song_arrangement"]["bars"]:
+            self.note.setText("A block must fit within the song and can be 1–16 bars long.")
+            return
+        candidate = copy.deepcopy(self.pattern["song_arrangement"])
+        next(item for item in candidate["blocks"] if item["id"] == block["id"])["length_bars"] = length
+        try:
+            validate_arrangement(candidate, self.pattern.get("take_ids"), self.pattern.get("id"))
+        except ValueError as error:
+            self.note.setText(str(error))
+            return
+        self.remember()
+        block["length_bars"] = length
+        self.redraw()
+
+    def duplicate_song_block(self):
+        block = self.selected_song_block()
+        if block is None:
+            self.note.setText("Select a song block first.")
+            return
+        arrangement = self.pattern["song_arrangement"]
+        duplicate = {**block, "id": uid(), "start_bar": block["start_bar"] + block["length_bars"]}
+        if duplicate["start_bar"] + duplicate["length_bars"] > arrangement["bars"]:
+            self.note.setText("Add song bars before duplicating this block.")
+            return
+        try:
+            validate_arrangement({**arrangement, "blocks": arrangement["blocks"] + [duplicate]},
+                                 self.pattern.get("take_ids"), self.pattern.get("id"))
+        except ValueError as error:
+            self.note.setText(str(error))
+            return
+        self.remember()
+        arrangement["blocks"].append(duplicate)
+        self.redraw()
+
+    def delete_song_block(self):
+        block = self.selected_song_block()
+        if block is None:
+            self.note.setText("Select a song block first.")
+            return
+        self.remember()
+        arrangement = self.pattern["song_arrangement"]
+        arrangement["blocks"] = [item for item in arrangement["blocks"] if item["id"] != block["id"]]
+        self.redraw()
 
     def resize_blocks(self, delta):
         edits = []
@@ -776,6 +1008,9 @@ class BeatLab(QDialog):
         self.redraw()
 
     def delete_blocks(self):
+        if self.mode.currentIndex() == 4:
+            self.delete_song_block()
+            return
         if self.mode.currentIndex() == 2:
             for index in self.table.selectedIndexes():
                 if index.data(Qt.AccessibleTextRole).endswith("placed"):
@@ -985,6 +1220,8 @@ class BeatLab(QDialog):
         self.redraw()
 
     def click_cell(self, lane, step):
+        if self.mode.currentIndex() == 4:
+            return
         if not QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
             self.toggle_hit(lane, step)
 
@@ -1213,14 +1450,25 @@ class BeatLab(QDialog):
         if self.pending:
             self.note.setText("Wait for the current Beat Lab task.")
             return
+        editable_pattern = None
         if pattern is None:
             pattern = copy.deepcopy(self.pattern)
-            if self.sampler.song.isChecked():
+            editable_pattern = copy.deepcopy(pattern)
+            arrangement = pattern.get("song_arrangement")
+            if arrangement and arrangement.get("blocks"):
+                try:
+                    pattern = expand_arrangement(pattern)
+                except ValueError as error:
+                    self.note.setText(str(error))
+                    return
+            elif self.sampler.song.isChecked():
                 try:
                     pattern = self.sampler.sequence(pattern)
                 except ValueError as error:
                     self.note.setText(str(error))
                     return
+        elif action == "timeline":
+            editable_pattern = copy.deepcopy(pattern)
         self.sampler.stop()
         if not pattern["hits"]:
             self.note.setText("Place a hit or load a preset first.")
@@ -1285,7 +1533,7 @@ class BeatLab(QDialog):
             studio.sel = {timeline_clip["id"]}
 
             def insert():
-                studio.d.setdefault("beat_patterns", {})[pattern["id"]] = pattern
+                studio.d.setdefault("beat_patterns", {})[pattern["id"]] = editable_pattern or pattern
                 studio.d["files"].append(media["path"])
                 studio.d["clips"].append(timeline_clip)
 

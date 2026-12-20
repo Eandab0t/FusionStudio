@@ -51,7 +51,7 @@ When an update is available, **Help → Update instructions** opens this README.
 
 ## Beat Lab sample kits
 
-Beat Lab can import and export portable `.fskit` sample kits. WAV source material is stored once by content hash, and kit metadata carries source attribution and license notes. See [Beat Lab documentation](docs/BEAT_LAB.md) for the format limits and import behavior. The Alpha 8 code contains no third-party or user-provided song recordings.
+Beat Lab can import and export portable `.fskit` sample kits and linked A–F song arrangements. Song arrangements persist with the project, support up to 32 bars, and render through the existing offline sampler. WAV source material is stored once by content hash, and kit metadata carries source attribution and license notes. See [Beat Lab documentation](docs/BEAT_LAB.md) for format and resource limits. The Alpha 8 code contains no third-party or user-provided song recordings.
 
 ## Customize the workspace
 
