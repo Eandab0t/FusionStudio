@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: scripts/deps.sh
+      - run: ffmpeg -version
       - run: scripts/check.sh
       - run: scripts/build.sh
       - run: |
