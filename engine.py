@@ -320,7 +320,7 @@ def analyze(file, force=False, cancel=None):
 
 
 def clip(m, lane, start=0):
-    return dict(
+    result = dict(
         id=uid(),
         path=m["path"],
         lane=lane,
@@ -337,6 +337,73 @@ def clip(m, lane, start=0):
         sync=False,
         lock=True,
     )
+    beat_map = m.get("beat_map") or legacy_beat_map(
+        m.get("duration", 0), m.get("bpm", 0), m.get("offset", 0),
+        m.get("confidence", 0),
+    )
+    if beat_map:
+        result["beat_map"] = validate_beat_map(beat_map, m.get("duration"))
+    return result
+
+
+def validate_beat_map(anchors, duration=None):
+    """Validate source-time/beat anchors used for grid display and editing."""
+    if not isinstance(anchors, (list, tuple)) or not 2 <= len(anchors) <= 4096:
+        raise ValueError("A beat map needs 2–4096 anchors.")
+    limit = min(86400, float(duration)) if duration is not None else 86400
+    result = []
+    for point in anchors:
+        if not isinstance(point, dict):
+            raise ValueError("Beat-map anchors must be objects.")
+        try:
+            source_time = float(point["source_time"])
+            beat = float(point["beat"])
+            confidence = float(point.get("confidence", 0))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Beat-map anchor is incomplete.") from exc
+        if (not all(map(math.isfinite, (source_time, beat, confidence)))
+                or not 0 <= source_time <= limit or abs(beat) > 1e7
+                or not 0 <= confidence <= 1):
+            raise ValueError("Beat-map anchor is outside its valid range.")
+        result.append({"source_time": source_time, "beat": beat,
+                       "confidence": confidence})
+    if any(a["source_time"] >= b["source_time"] or a["beat"] >= b["beat"]
+           for a, b in zip(result, result[1:])):
+        raise ValueError("Beat-map source times and beat positions must increase.")
+    return result
+
+
+def legacy_beat_map(duration, bpm, offset, confidence=0):
+    """Represent a legacy constant-BPM/offset grid as endpoint anchors."""
+    duration = float(duration or 0)
+    bpm = float(bpm or 0)
+    offset = float(offset or 0)
+    if (not all(map(math.isfinite, (duration, bpm, offset))) or duration <= 0
+            or bpm <= 0 or duration > 86400):
+        return []
+    return validate_beat_map([
+        {"source_time": 0, "beat": -offset * bpm / 60, "confidence": confidence},
+        {"source_time": duration, "beat": (duration - offset) * bpm / 60,
+         "confidence": confidence},
+    ], duration)
+
+
+def beat_at(anchors, source_time):
+    """Interpolate/extrapolate musical beat position at a source time."""
+    points = validate_beat_map(anchors)
+    times = [p["source_time"] for p in points]
+    i = min(max(0, int(np.searchsorted(times, source_time, side="right")) - 1), len(points)-2)
+    a, b = points[i:i+2]
+    return a["beat"] + (source_time-a["source_time"]) * (b["beat"]-a["beat"]) / (b["source_time"]-a["source_time"])
+
+
+def source_at_beat(anchors, beat):
+    """Invert a strictly increasing beat map to source time."""
+    points = validate_beat_map(anchors)
+    beats = [p["beat"] for p in points]
+    i = min(max(0, int(np.searchsorted(beats, beat, side="right")) - 1), len(points)-2)
+    a, b = points[i:i+2]
+    return a["source_time"] + (beat-a["beat"]) * (b["source_time"]-a["source_time"]) / (b["beat"]-a["beat"])
 
 
 def duration(c):

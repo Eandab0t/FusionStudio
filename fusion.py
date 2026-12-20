@@ -3051,6 +3051,8 @@ class Studio(QMainWindow):
                 raise ValueError("Missing synchronized tempo")
             number(c["bpm"], 0, 600)
             number(c["offset"], 0, 86400)
+            if "beat_map" in c:
+                c["beat_map"] = validate_beat_map(c["beat_map"])
             if c["path"] not in d["files"] or not 0 <= c["lane"] < 16:
                 raise ValueError("Bad clip")
             graph([c])

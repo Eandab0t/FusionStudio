@@ -1,3 +1,4 @@
+import copy
 import os
 import unittest
 
@@ -28,13 +29,14 @@ class FakeStudio(QWidget):
         self.busy = False
         self.sel = {"incoming"}
         self.back = "reference"
+        self.undo = []
         self.d = {"back": "reference", "clips": [
             dict(id="reference", path="reference.wav", lane=0, start=0, src=0,
                  length=24, offset=.12, bpm=120, key="C", speed=1, pitch=0,
-                 lock=True, fx=[]),
+                 lock=True, sync=False, fx=[]),
             dict(id="incoming", path="incoming.wav", lane=1, start=.18, src=0,
                  length=24, offset=.12, bpm=120, key="C", speed=1, pitch=0,
-                 lock=True, fx=[]),
+                 lock=True, sync=False, fx=[]),
         ]}
         self.media = {"reference.wav": pulses(), "incoming.wav": pulses()}
 
@@ -42,10 +44,40 @@ class FakeStudio(QWidget):
         complete(work())
 
     def edit(self, action):
+        before = copy.deepcopy(self.d)
         action()
+        if self.d != before:
+            self.undo.append(before)
+
+    def back_once(self):
+        self.d = self.undo.pop()
 
 
 class SmartSyncDialog(unittest.TestCase):
+    def test_alignment_edits_persists_and_resets_manual_beat_map(self):
+        studio = FakeStudio()
+        dialog = Alignment(studio, studio.d["clips"][0], studio.d["clips"][1])
+        original_map = list(dialog.draft["beat_map"])
+        dialog.add_map_anchor()
+        self.assertEqual(len(dialog.draft["beat_map"]), len(original_map) + 1)
+        row = dialog.map_table.currentRow()
+        self.assertGreaterEqual(row, 0)
+        dialog.mark_downbeat()
+        self.assertAlmostEqual(dialog.draft["beat_map"][row]["beat"], 0)
+        self.assertAlmostEqual(
+            dialog.draft["offset"], dialog.draft["beat_map"][row]["source_time"]
+        )
+        dialog.commit()
+        self.assertIn("beat_map", studio.d["clips"][1])
+        self.assertEqual(studio.d["clips"][0].get("beat_map"), None)
+
+        reopened = Alignment(studio, studio.d["clips"][0], studio.d["clips"][1])
+        self.assertEqual(reopened.draft["beat_map"], studio.d["clips"][1]["beat_map"])
+        reopened.reset()
+        self.assertEqual(reopened.draft["beat_map"], studio.d["clips"][1]["beat_map"])
+        studio.back_once()
+        self.assertNotIn("beat_map", studio.d["clips"][1])
+
     def test_selected_song_sync_review_apply_keeps_reference_unchanged(self):
         studio = FakeStudio()
         before_reference = dict(studio.d["clips"][0])

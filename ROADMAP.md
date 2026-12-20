@@ -28,7 +28,7 @@ Do not reopen as missing features: transient slicing, manual sample boundaries, 
 
 | ID | Deliverable / current state | Dependencies | Acceptance criteria |
 |---|---|---|---|
-| ARCH-001 | Persistent `BeatMap`: ordered source-time / beat anchors with confidence and a defined downbeat; absent maps continue to use legacy BPM/offset fields. **First implementation slice:** validation, project persistence, manual anchor editing, compatible loading of old `.fusion` files. | Existing project migration, clip source coordinates, undo stack | New map round-trips in save/reopen; v1/v2 projects without maps open unchanged; invalid/non-monotonic anchors are rejected; anchor edits are one undoable action; source files stay untouched. |
+| ARCH-001 | Persistent `BeatMap`: ordered source-time / beat anchors with confidence and a defined downbeat; absent maps continue to use legacy BPM/offset fields. **Foundation complete:** validation, project persistence, manual anchor editing, legacy grid derivation, and undoable downbeat correction. **Remaining:** comprehensive project-load fixture coverage and map-aware synchronization proposals. | Existing project migration, clip source coordinates, undo stack | New map round-trips in save/reopen; v1/v2 projects without maps open unchanged; invalid/non-monotonic anchors are rejected; anchor edits are one undoable action; source files stay untouched. Current focused checks pass; full loader fixture coverage remains open. |
 | SYNC-001 | Editable grid: place, move, delete anchors; set/reset downbeat; show local BPM and map confidence; visualize drift against the reference. | ARCH-001, waveform viewport | Synthetic constant and ramped-tempo fixtures show expected anchor positions; manual correction updates the displayed grid immediately and persists. Low-confidence spans are visibly flagged. |
 | SYNC-002 | Full-song analysis: estimate local tempo, half/double interpretation, beat phase and confidence without overwriting manual anchors. | Existing cached envelope/NumPy rhythm analysis | Synthetic tests cover 100/120 BPM, phase offset, half/double, silence and gradual ramps; report beat-position median/p95 error and drift at 30/60/180 s against authored grids. |
 | SYNC-003 | Reviewable reference/follower proposals consume beat maps; reference remains unchanged; per-clip approve/reject, undo/redo, and old constant-tempo fallback remain. | ARCH-001, existing Smart Sync, Beat Alignment | Reference state is byte-for-byte unchanged; proposal previews can be cancelled; apply/revert preserves source coordinates and project reopen. |
@@ -106,7 +106,7 @@ Surface performance budgets are provisional targets, not achieved claims: warm l
 
 ## Sequence
 
-1. **Active:** ARCH-001 data model, compatible persistence, manual beat-map editing and tests.
+1. **Active:** ARCH-001 foundation is implemented on `feature/editable-beatmaps`; complete loader-level legacy/round-trip coverage, then proceed to SYNC-001/002 local analysis and map confidence.
 2. SYNC-001/002 local map visualization and confidence, with synthetic/corpus measurements.
 3. SYNC-003 map-aware review and undo; retain legacy constant-tempo path.
 4. SYNC-004 variable-tempo rendering prototype and full-overlap audio validation. No release claim before its gate passes.
