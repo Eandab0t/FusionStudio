@@ -53,3 +53,12 @@ diagnostics.close()
 studio.close()
 application.processEvents()
 print("Reviewer polish: icon sizing/tints, Beat Lab cues and diagnostics interval passed")
+# All assertions above already passed. Debian 13's libqt5svg5 (added so the
+# icon-sizing assertions above can run at all -- see the earlier commit)
+# segfaults during normal Python/Qt interpreter teardown here: freeing the
+# QIcon/QPixmap objects icon()'s lru_cache holds, built from that SVG
+# plugin, crashes CI deterministically right after this script's own
+# success message prints (confirmed by three isolated reruns, all crashing
+# at this exact point; never reproduced on a non-Debian-13 host). Exiting
+# immediately skips that teardown path instead of working around it.
+os._exit(0)
