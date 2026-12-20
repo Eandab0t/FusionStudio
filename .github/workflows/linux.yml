@@ -18,6 +18,12 @@ jobs:
       - uses: actions/checkout@v5
       - run: scripts/deps.sh
       - run: ffmpeg -version
+      # Diagnostic-only: reproduces the crossfade export in isolation with
+      # full ffmpeg verbosity, run here (not inside scripts/check.sh) so its
+      # output survives even though check.sh's `set -e` stops the regular
+      # suite at the first failing unittest. Remove once the crossfade
+      # duration defect is fixed and has its own regression test.
+      - run: python3 tests/diag_crossfade.py
       - run: scripts/check.sh
       - run: scripts/build.sh
       - run: |
