@@ -485,12 +485,14 @@ class BeatLab(QDialog):
                              button("Hit settings…", self.hit_settings),
                              button("Undo", lambda: self.restore(self.history, self.future)),
                              button("Redo", lambda: self.restore(self.future, self.history))))
+        send_timeline = button("Send to timeline", lambda: self.output("timeline"))
+        send_timeline.setObjectName("hot")
         layout.addWidget(row(button("Save pattern…", self.save),
                              button("Zoom −", lambda: self.zoom(-6)), button("Zoom +", lambda: self.zoom(6)),
                              button("Repeat bar", self.repeat_bar),
                              button("Library", lambda: self.library_panel.setVisible(not self.library_panel.isVisible())),
                              button("Export WAV…", lambda: self.output("export")),
-                             button("Send to timeline", lambda: self.output("timeline")),
+                             send_timeline,
                              button("Close", self.reject)))
         self.redraw()
         QTimer.singleShot(0, self.sampler.prepare)
@@ -617,8 +619,11 @@ class BeatLab(QDialog):
                 item = QTableWidgetItem(label)
                 item.setTextAlignment(Qt.AlignCenter)
                 base = "#272333" if piano and self.in_scale(self.row_note(lane)) else "#1D2027"
-                item.setBackground(QColor(("#466e69" if lane % 2 else "#62528c") if active else
-                                          "#3c3c57" if (lane, step) in tails else "#333344" if step % bar == 0 else base))
+                background = (("#466e69" if lane % 2 else "#62528c") if active else
+                              "#3c3c57" if (lane, step) in tails else
+                              "#3c3c57" if step % bar == 0 else
+                              "#30313b" if step % division == 0 else base)
+                item.setBackground(QColor(background))
                 item.setData(Qt.AccessibleTextRole, f"{self.table.verticalHeaderItem(lane).text()}, step {step+1}, " +
                              ("placed" if active else "empty"))
                 self.table.setItem(lane, step, item)

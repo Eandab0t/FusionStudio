@@ -1,0 +1,47 @@
+"""Focused GUI regression checks for the independent alpha review changes."""
+import os
+import tempfile
+
+profile = tempfile.TemporaryDirectory()
+os.environ.update(HOME=profile.name, XDG_CONFIG_HOME=profile.name,
+                  QT_QPA_PLATFORM="offscreen", SDL_AUDIODRIVER="dummy")
+
+from PyQt5.QtCore import QSize
+from PyQt5.QtGui import QColor
+from PyQt5.QtWidgets import QPushButton
+from beatlab import BeatLab, new_pattern
+from diagnostics_ui import Diagnostics
+from fusion import Studio, app, button, row, spin
+from scripts.diagnostics import VERSION
+from ui_design import icon
+
+application = app()
+small = icon("play", "#3D6BFF", 24)
+large = icon("play", "#9A6DB0", 40)
+assert small.actualSize(QSize(48, 48)) == QSize(24, 24)
+assert large.actualSize(QSize(48, 48)) == QSize(40, 40)
+assert small.cacheKey() != large.cacheKey()
+pixel = small.pixmap(QSize(24, 24)).toImage().pixelColor(12, 12)
+assert pixel == QColor("#3D6BFF"), pixel.name()
+
+studio = Studio()
+studio.resize(1280, 720)
+dialog = BeatLab(studio, new_pattern(120), button, row, spin)
+primary = next(control for control in dialog.findChildren(QPushButton)
+               if control.text() == "Send to timeline")
+assert primary.objectName() == "hot"
+assert "QPushButton#hot" in application.styleSheet()
+assert dialog.table.item(0, 0).background().color().name() == "#3c3c57"
+assert dialog.table.item(0, 4).background().color().name() == "#30313b"
+assert dialog.table.item(0, 1).background().color().name() == "#1d2027"
+
+diagnostics = Diagnostics(studio)
+assert diagnostics.timer.interval() == 100
+assert diagnostics.timer.isSingleShot() is False
+assert VERSION == "0.1.0~alpha9"
+
+dialog.close()
+diagnostics.close()
+studio.close()
+application.processEvents()
+print("Reviewer polish: icon sizing/tints, Beat Lab cues and diagnostics interval passed")

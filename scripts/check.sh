@@ -28,3 +28,4 @@ fi
 /usr/bin/python3 tests/reliability_ui.py
 
 /usr/bin/python3 tests/diagnostics_desktop.py
+/usr/bin/python3 tests/reviewer_polish.py
