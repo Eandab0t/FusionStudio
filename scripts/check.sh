@@ -39,3 +39,4 @@ fi
 "$PYTHON" tests/job_concurrency_ui.py
 "$PYTHON" tests/prefabs_catalog_ui.py
 "$PYTHON" tests/preview_controls_ui.py
+"$PYTHON" tests/visualizer_circular_wave_ui.py
