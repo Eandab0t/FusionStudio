@@ -47,7 +47,7 @@ When an update is available, **Help → Update instructions** opens this README.
 5. Open **Gain keyframes** in the inspector for one-second fades, or double-click below a selected clip's title to add a point. Drag points to change timing or gain. Right-click a point to delete it.
 6. Use **Space** to play or pause. Save your `.fusion` project, then export to WAV, MP3, or FLAC. Projects reference source files by path.
 
-**Eco** reduces timeline redraw frequency and limits media workers. **Library** collapses the browser when you need more timeline space.
+**Eco** reduces timeline redraw frequency and limits media workers. **Settings → Performance** also lets you trade preview quality for CPU use; optional playhead audition is off by default and coalesces short preview ticks. Final export quality is unaffected. **Library** collapses the browser when you need more timeline space.
 
 ## Beat Lab sample kits
 

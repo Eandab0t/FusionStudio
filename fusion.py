@@ -168,8 +168,10 @@ class Timeline(QWidget):
         self.setAccessibleName("Mix timeline")
         self.setMouseTracking(True)
         self.hover = None
+        self.cursorDrag = None
         self.setToolTip(
-            "Click ruler to seek • Drag body to move • Drag edge to trim • Ctrl-click for multiple clips"
+            "Click or drag the ruler to move the playhead • Drag body to move • "
+            "Drag edge to trim • Ctrl-click for multiple clips"
         )
 
     def resizeGrid(self):
@@ -586,7 +588,15 @@ class Timeline(QWidget):
                 return w.laneEdit(self.lane(e.y()))
             return
         if e.y() <= 42 + w.scroll.verticalScrollBar().value():
-            return w.seek(max(0, (e.x() - 142) / self.zoom))
+            target = max(0, (e.x() - 142) / self.zoom)
+            self.cursorDrag = {
+                "origin": e.pos(), "target": target, "moved": False,
+                "was_playing": bool(w.player),
+            }
+            w.posn = target
+            w.updateClock()
+            self.update()
+            return
         c, handle = self.hit(e.pos())
         if c:
             if e.modifiers() & Qt.ControlModifier:
@@ -603,6 +613,20 @@ class Timeline(QWidget):
 
     @diagnostic_time("drag_handler_ms", timeline=True)
     def mouseMoveEvent(self, e):
+        if self.cursorDrag is not None:
+            drag = self.cursorDrag
+            target = max(0, (e.x() - 142) / self.zoom)
+            if not drag["moved"] and abs(e.x() - drag["origin"].x()) >= 3:
+                drag["moved"] = True
+                if self.w.player:
+                    self.w.stop(False)
+            drag["target"] = target
+            self.w.posn = target
+            self.w.updateClock()
+            self.update()
+            if drag["moved"] and self.w.scrubAudioEnabled():
+                self.w.scheduleScrubPreview(target)
+            return
         if not self.drag:
             self.showHandle(*self.hit(e.pos()))
             return
@@ -653,6 +677,12 @@ class Timeline(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.cursorDrag is not None:
+            drag = self.cursorDrag
+            drag["target"] = max(0, (e.x() - 142) / self.zoom)
+            self.cursorDrag = None
+            self.w.finishCursorDrag(drag)
+            return
         if self.drag:
             old = self.drag[-1]
             self.drag = None
@@ -1041,6 +1071,11 @@ class Studio(QMainWindow):
         QApplication.instance().focusChanged.connect(self.shortcutFocus)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.scrubTimer = QTimer(self)
+        self.scrubTimer.setSingleShot(True)
+        self.scrubTimer.setInterval(400)
+        self.scrubTimer.timeout.connect(self.scrubPreviewTick)
+        self._scrubPreviewPlaying = False
         self.output = None
         self.eco = False
         self.looping = False
@@ -1070,7 +1105,7 @@ class Studio(QMainWindow):
         engine.ANALYSIS_LIMIT = self.prefs.value("analysisCacheMiB", 2048, type=int)*1024**2
         profile = self.prefs.value("performanceProfile", "")
         if profile:
-            self.applyPerformance(profile)
+            self.applyPerformance(profile, update_quality=False)
         auto = self.menuActions["Check for updates automatically"]
         auto.setCheckable(True)
         auto.setChecked(self.prefs.value("autoUpdates", False, type=bool))
@@ -1476,12 +1511,16 @@ class Studio(QMainWindow):
         engine.ANALYSIS_LIMIT = size * 1024**2
         threading.Thread(target=engine.prune_cache, daemon=True).start()
 
-    def applyPerformance(self, profile):
+    def applyPerformance(self, profile, update_quality=True):
         intervals = {"Battery Saver": 30, "Balanced": 20, "High Quality": 16}
         if profile not in intervals:
             profile = "Balanced"
         eco = profile == "Battery Saver"
         self.prefs.setValue("performanceProfile", profile)
+        if update_quality or not self.prefs.contains("previewQuality"):
+            self.setPreviewQuality({
+                "Battery Saver": "Low", "Balanced": "Balanced", "High Quality": "High"
+            }[profile])
         with QSignalBlocker(self.ecoToggle):
             self.ecoToggle.setChecked(eco)
         self.setEco(eco)
@@ -1489,6 +1528,81 @@ class Studio(QMainWindow):
         if self.settingsPage is not None:
             with QSignalBlocker(self.settingsPage.profiles):
                 self.settingsPage.profiles.setCurrentText(profile)
+
+    def setPreviewQuality(self, quality):
+        if quality not in ("Low", "Balanced", "High"):
+            quality = "Balanced"
+        self.prefs.setValue("previewQuality", quality)
+        if self.settingsPage is not None:
+            with QSignalBlocker(self.settingsPage.previewQualities):
+                self.settingsPage.previewQualities.setCurrentText(quality)
+            if hasattr(self.settingsPage, "qualityNote"):
+                descriptions = {
+                    "Low": "Low previews process at 22.05 kHz and upsample for playback.",
+                    "Balanced": "Balanced keeps the existing 44.1 kHz preview path.",
+                    "High": "High uses quality-focused Rubber Band settings when stretching.",
+                }
+                self.settingsPage.qualityNote.setText(
+                    descriptions[quality] + " Applies to the next preview graph; exports are unchanged."
+                )
+
+    def previewQuality(self):
+        quality = self.prefs.value("previewQuality", "Balanced")
+        return quality if quality in ("Low", "Balanced", "High") else "Balanced"
+
+    def setScrubAudio(self, enabled):
+        enabled = bool(enabled)
+        self.prefs.setValue("scrubAudio", enabled)
+        if not enabled:
+            self.scrubTimer.stop()
+            if self._scrubPreviewPlaying and self.player:
+                target = self.tl.cursorDrag["target"] if self.tl.cursorDrag else self.posn
+                self.stop(False)
+                self._scrubPreviewPlaying = False
+                self.posn = target
+                self.updateClock()
+                self.tl.update()
+
+    def scrubAudioEnabled(self):
+        return self.prefs.value("scrubAudio", False, type=bool)
+
+    def scheduleScrubPreview(self, position):
+        self._scrubTarget = position
+        if not self.scrubTimer.isActive():
+            self.scrubTimer.start()
+
+    def scrubPreviewTick(self):
+        drag = self.tl.cursorDrag
+        if drag is None or not drag["moved"] or not self.scrubAudioEnabled():
+            return
+        if self.player is not None:
+            # Never kill/relaunch an in-flight tick. Wait for it to finish first.
+            if self._scrubPreviewPlaying:
+                self.scrubTimer.start(50)
+            return
+        target = drag["target"]
+        stop_at = min(self.total(), target + 0.24)
+        if stop_at - target < 0.01:
+            return
+        self.posn = target
+        try:
+            self.launch(self.audible(), until=stop_at, live=True)
+        except ValueError:
+            return
+        self._scrubPreviewPlaying = True
+
+    def finishCursorDrag(self, drag):
+        self.scrubTimer.stop()
+        if self._scrubPreviewPlaying and self.player:
+            self.stop(False)
+        self._scrubPreviewPlaying = False
+        self.posn = drag["target"]
+        self.updateClock()
+        self.tl.update()
+        if not drag["moved"]:
+            self.seek(self.posn)
+        elif drag["was_playing"]:
+            self.play()
 
     def about(self):
         QMessageBox.about(
@@ -2952,6 +3066,9 @@ class Studio(QMainWindow):
         )
 
     def stop(self, reset=True):
+        self._scrubPreviewPlaying = False
+        if self.tl.cursorDrag is None or not self.scrubAudioEnabled():
+            self.scrubTimer.stop()
         self.reloadTimer.stop()
         self.timer.stop()
         self.meter.setValue(0)
@@ -3009,7 +3126,9 @@ class Studio(QMainWindow):
         if self.looping:
             until = self.bounds[1]
         self.player = Playback(
-            self.output, cs, self.d["master"], self.posn, until, self.looping or loop
+            self.output, cs, self.d["master"], self.posn, until,
+            self.looping or loop,
+            preview_quality=self.previewQuality(),
         )
         self.next_meter = 0
         self.timer.start()
@@ -3042,6 +3161,17 @@ class Studio(QMainWindow):
                 if self.player.source is not None:
                     recorder.count("audio_decoder_active_pumps")
             if not playing:
+                if self._scrubPreviewPlaying:
+                    target = (
+                        self.tl.cursorDrag["target"]
+                        if self.tl.cursorDrag is not None else self.posn
+                    )
+                    self.stop(False)
+                    self._scrubPreviewPlaying = False
+                    self.posn = target
+                    self.updateClock()
+                    self.tl.update()
+                    return
                 self.stop()
                 if self.looping and len(self.selected()) == 1:
                     self.play()

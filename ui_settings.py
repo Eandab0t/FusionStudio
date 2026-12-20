@@ -92,6 +92,27 @@ class SettingsPages(QScrollArea):
             lambda value: self.setting("performanceProfile", value,
                                        lambda: studio.applyPerformance(value)))
         performance.addRow("Preview profile", profiles)
+        quality = self.previewQualities = QComboBox()
+        quality.addItems(["Low", "Balanced", "High"])
+        quality.setCurrentText(studio.previewQuality())
+        quality.currentTextChanged.connect(studio.setPreviewQuality)
+        performance.addRow("Preview quality", quality)
+        qualityNote = self.qualityNote = QLabel(
+            "Low uses 22.05 kHz processing for lighter previews. Balanced keeps the "
+            "existing preview path; High favors time-stretch quality. Exports are unchanged."
+        )
+        qualityNote.setWordWrap(True)
+        qualityNote.setObjectName("mutedText")
+        performance.addRow(qualityNote)
+        scrub = QCheckBox("Scrub audio while dragging the playhead")
+        scrub.setChecked(studio.prefs.value("scrubAudio", False, type=bool))
+        scrub.setToolTip(
+            "Off by default. When enabled, plays short preview-position ticks while "
+            "dragging; ticks are coalesced to reduce FFmpeg restarts, so this is not "
+            "continuous low-latency scrubbing."
+        )
+        scrub.toggled.connect(studio.setScrubAudio)
+        performance.addRow(scrub)
         storage = self.page("Storage and cache")
         cache = QSpinBox()
         cache.setRange(0, 32768)

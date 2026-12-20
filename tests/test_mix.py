@@ -7,6 +7,36 @@ from transport import windows
 
 
 class Mix(unittest.TestCase):
+    def test_preview_quality_isolated_from_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "preview-tone.wav"
+            sp.check_call(FF + ["-f", "lavfi", "-i", "sine=frequency=440:duration=6", str(p)])
+            m = analyze(p)
+            c = clip(m, 0)
+            c.update(speed=1.15, sync=False)
+
+            balanced = graph([c])
+            self.assertEqual(balanced, graph([c], preview_quality="Balanced"))
+            low = graph([c], preview_quality="Low")
+            high = graph([c], preview_quality="High")
+            self.assertIn("sample_rates=22050", low[low.index("-filter_complex") + 1])
+            self.assertIn("-ar", low)
+            self.assertEqual(low[low.index("-ar") + 1], "44100")
+            self.assertIn("pitchq=quality", high[high.index("-filter_complex") + 1])
+            self.assertIn("channels=together", high[high.index("-filter_complex") + 1])
+            self.assertEqual(
+                graph([c], offline=True),
+                graph([c], offline=True, preview_quality="Low"),
+            )
+            with self.assertRaises(ValueError):
+                graph([c], preview_quality="Ultra")
+
+            for quality in ("Low", "Balanced", "High"):
+                pcm = sp.check_output(
+                    graph([c], preview_quality=quality) + ["-ac", "2", "-f", "f32le", "-"]
+                )
+                self.assertAlmostEqual(len(pcm) / 8 / 44100, 6 / 1.15, delta=0.05)
+
     def test_crossfade(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "tone.wav"

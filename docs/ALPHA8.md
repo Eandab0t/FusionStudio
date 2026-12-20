@@ -24,6 +24,16 @@ The existing preview uses a persistent SDL2 output queue and one FFmpeg producer
 
 This increment does not replace the preview/export engine, change project serialization, or claim an audio-quality or battery improvement. A native persistent graph was not prototyped: the measured target so far is subprocess graph construction, not a Python DSP hot loop, and a native filter-graph replacement would require a separately scoped libavfilter prototype and matched output tests. No C++/Rust dependency or rewrite is justified by the current evidence.
 
+## Issue #40 · preview quality and cursor audition
+
+Settings → Performance now exposes **Preview quality** and **Scrub audio while dragging the playhead**. Battery Saver selects Low, Balanced keeps the existing 44.1 kHz preview path, and High selects quality-focused Rubber Band options for stretched preview audio. Low processes the graph at 22.05 kHz and resamples to the normal 44.1 kHz playback output. Older preferences default to Balanced. A manual quality choice is saved independently and survives restart. The setting is only passed to live `Playback` graphs; offline export continues to use the existing quality path and ignores preview preferences.
+
+Playhead audio audition is off by default. When enabled, pointer updates are coalesced, preview ticks are spaced by at least 400 ms, and each tick renders at most 240 ms. The UI tooltip describes this as coarse preview-position ticks; it is not continuous low-latency scrubbing. A tick waits for the prior preview to drain before opening another FFmpeg graph. On release, the cursor remains at the final position and transport resumes only if it was already playing before the drag.
+
+### Local synthetic workload check
+
+Six runs per quality used the same generated 24-second, 44.1 kHz sine WAV, 1.2× Rubber Band stretch, and FFmpeg null output. On this Debian 13 container, Intel Xeon Platinum 8573C, FFmpeg 7.1.6, median wall / child CPU seconds were: Low 0.648 / 0.697; Balanced 1.105 / 1.147; High 0.871 / 0.922. The Low workload used about 39% less child CPU time than Balanced in this run. This synthetic result is specific to this host and workload; it does not establish Surface Pro 7 battery, thermal, or playback improvements. The one-second synthetic preview ticks and settings persistence also passed the offscreen 1280×720 UI workflow. No physical target-hardware measurement was available.
+
 ## Source analysis and private kit
 
 Input stream: 143.1975 seconds, MP3, stereo, 44.1 kHz; ID3 title/artist are `31 Types of The Amen Break (Part 1)` / `Keglton`. Full-file analysis estimates 140.19 BPM at confidence 0.19 and no key. That estimate is explicitly low-confidence and does not describe the full recording's local pulse.

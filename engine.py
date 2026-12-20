@@ -529,13 +529,31 @@ def automation_expression(points, duration, hold=False):
     return expression
 
 
-def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline=False):
+def graph(
+    clips, master=0, seek=0, stop=None, rate=44100, measure=False,
+    offline=False, preview_quality="Balanced",
+):
     args = FF.copy()
     parts = []
     labels = ""
     inputs = 0
     if rate not in (44100, 48000):
         raise ValueError("Invalid rate")
+    # Preview quality changes only the processing rate/quality of the live graph.
+    # FFmpeg still resamples to `rate` at the output; offline export never reads
+    # this preference and retains the existing high-quality Rubber Band options.
+    if offline:
+        process_rate, preview_pitchq, preview_channels = rate, "speed", "apart"
+    else:
+        profiles = {
+            "Low": (22050, "speed", "apart"),
+            "Balanced": (rate, "speed", "apart"),
+            "High": (rate, "quality", "together"),
+        }
+        try:
+            process_rate, preview_pitchq, preview_channels = profiles[preview_quality]
+        except (KeyError, TypeError):
+            raise ValueError("Invalid preview quality")
     for i, c in enumerate(clips):
         src = number(c["src"], 0, 86400)
         size = number(c["length"], 0.001, 86400)
@@ -578,22 +596,25 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline
             str(Path(c["path"]).resolve()),
         ]
         chain = [
-            f"aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo",
+            f"aformat=sample_fmts=fltp:sample_rates={process_rate}:channel_layouts=stereo",
             "asetpts=PTS-STARTPTS",
         ]
         period = sample / speed if sample else d
-        frames = max(1, round(period * rate))
+        frames = max(1, round(period * process_rate))
         if speed != 1 or pitch != 1 or sample:
             if speed != 1 or pitch != 1:
-                quality = ":channels=together:pitchq=quality" if offline else ""
+                quality = (
+                    ":channels=together:pitchq=quality" if offline else
+                    f":channels={preview_channels}:pitchq={preview_pitchq}"
+                )
                 chain.append(f"rubberband=tempo={speed}:pitch={pitch}{quality}")
             chain.append(f"apad=whole_len={frames}")
         if sample:
-            if frames > 30 * rate:
+            if frames > 30 * process_rate:
                 raise ValueError("The stretched repeat must be 30 seconds or shorter.")
-            phase_frames = round(phase * rate) % frames
+            phase_frames = round(phase * process_rate) % frames
             if not (c["fx"] or points or tone or edge or c.get("mix_in") or c.get("mix_out")):
-                skipped_frames = round(skip * rate)
+                skipped_frames = round(skip * process_rate)
                 phase_frames = (phase_frames + skipped_frames) % frames
                 d -= skip
                 start += skip
@@ -603,7 +624,7 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline
                 chain.append("areverse")
             chain += [
                 f"aloop=loop=-1:size={frames}",
-                f"atrim=start_sample={phase_frames}:end_sample={phase_frames + round(d * rate)}",
+                f"atrim=start_sample={phase_frames}:end_sample={phase_frames + round(d * process_rate)}",
                 "asetpts=N/SR/TB",
             ]
         if points:
@@ -640,10 +661,10 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline
             if not c.get("mix_out"):
                 chain.append(f"afade=t=out:st={d-edge}:d={edge}")
         chain += [
-            f"atrim=start_sample={round(skip*rate)}:end_sample={round(d*rate)}",
+            f"atrim=start_sample={round(skip*process_rate)}:end_sample={round(d*process_rate)}",
             "asetpts=PTS-STARTPTS",
             f"volume={number(c['gain'],-80,24)}dB",
-            f"adelay={round(max(0,start-seek)*rate)}S:all=1",
+            f"adelay={round(max(0,start-seek)*process_rate)}S:all=1",
         ]
         parts.append(source_label + ",".join(chain) + f"[c{i}]")
         labels += f"[c{i}]"
