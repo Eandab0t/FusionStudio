@@ -37,4 +37,5 @@ fi
 "$PYTHON" tests/reviewer_polish.py
 "$PYTHON" tests/album_dialog.py
 "$PYTHON" tests/job_concurrency_ui.py
+"$PYTHON" tests/prefabs_catalog_ui.py
 "$PYTHON" tests/preview_controls_ui.py
