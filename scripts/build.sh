@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+PYTHON=${PYTHON:-/usr/bin/python3}
+RUNTIME_PYTHON=/usr/bin/python3
+for interpreter in "$PYTHON" "$RUNTIME_PYTHON"; do
+  command -v "$interpreter" >/dev/null 2>&1 || { echo "Python interpreter not found: $interpreter" >&2; exit 1; }
+  "$interpreter" -c 'import sys,numpy,mutagen,PyQt5.sip; assert sys.version_info >= (3, 11)' || {
+    echo "Fusion Studio requires Python 3.11+, NumPy, Mutagen, and PyQt5 for $interpreter." >&2
+    exit 1
+  }
+done
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1767225600}
 root=$(mktemp -d)
 chmod 755 "$root"
@@ -22,7 +31,7 @@ install -m644 engine.py diagnostics_ui.py prefabs.py sampler.py kitpack.py stem_
 install -Dm644 scripts/diagnostics.py "$root/usr/share/fusion-studio/scripts/diagnostics.py"
 revision=$(git rev-parse --verify HEAD 2>/dev/null || true)
 printf '%s\n' "$revision" > "$root/usr/share/fusion-studio/build-revision"
-printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -sB /usr/share/fusion-studio/fusion.py' >"$root/usr/bin/fusion-studio"
+printf '%s\n' '#!/bin/sh' "exec $RUNTIME_PYTHON -sB /usr/share/fusion-studio/fusion.py" >"$root/usr/bin/fusion-studio"
 chmod 755 "$root/usr/bin/fusion-studio"
 install -Dm644 packaging/fusion-studio.desktop "$root/usr/share/applications/fusion-studio.desktop"
 install -Dm644 packaging/fusion-studio.png "$root/usr/share/fusion-studio/fusion-studio.png"

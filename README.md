@@ -98,7 +98,7 @@ Your music, projects, rendered stems, and optional tool data stay on disk. Remov
 - [Roadmap](ROADMAP.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/check.sh`. Build the package with `sh scripts/build.sh`. See the [development guide](skills/fusion-studio-development/SKILL.md) for repository conventions.
+For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/check.sh`. Build the package with `sh scripts/build.sh`. Both scripts accept `PYTHON=/path/to/python`; the package launcher still targets Debian's `/usr/bin/python3`, so the builder checks that runtime's required modules too. The check script keeps a temporary home for test data and includes the selected interpreter's existing user-site packages. See the [development guide](skills/fusion-studio-development/SKILL.md) for repository conventions.
 
 ### Beat Lab
 
