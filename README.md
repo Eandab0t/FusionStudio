@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-For the locally built Alpha 10 candidate, run `sudo apt install ./fusion-studio_0.1.0-alpha10_amd64.deb` from its build folder. The candidate is not a published release.
+For the locally built Alpha 11 candidate, run `sudo apt install ./fusion-studio_0.1.0-alpha11_amd64.deb` from its build folder. The candidate is not a published release. See the [Alpha 11 validation report](docs/ALPHA11.md).
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -69,7 +69,7 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 **Mix → Check mix levels** renders an offline analysis of audible lanes and reports integrated LUFS and true peak after limiting. It leaves project gain and files as they are. **Mix → Tracklist** creates a copyable list of audible clip start times.
 
-**Mix → Album Maker** turns the audible arrangement into ordered album tracks. Add a range from a selected clip or enter its start/end times, set album metadata, reorder tracks, then render separate WAV/MP3/FLAC files and/or a continuous master. Jobs run in the background, so timeline editing and playback can continue. See the [Album Maker guide](docs/ALBUM_MAKER.md) for workflow and current limits.
+**Mix → Album Maker** opens Album Studio. Import local audio or media referenced by a `.fusion` project, drag tracks into order, edit individual or selected metadata, crop album art, and save a reopenable `.falbum` project. Export creates tagged copies (never rewrites source files), verifies tags and embedded art, and can produce separate tracks, a gapless continuous master, M3U8/CUE files, a portable folder and ZIP. Loudness normalization and optional crossfades apply to the continuous render. **Create from arrangement…** retains the original mix-range renderer. Longer work runs in the background. See the [Album Studio guide](docs/ALBUM_MAKER.md) for format limits and workflow.
 
 Independent local work can also continue together: up to two CPU-heavy jobs run concurrently (one in Eco mode), with per-task cancellation. Project replacement and restart wait for active tasks to finish.
 

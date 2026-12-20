@@ -1,3 +1,12 @@
+# 0.1.0-alpha11 candidate
+
+- Expanded Album Maker into Album Studio with saved `.falbum` projects, missing-media relinking, audio/project-media import, reorderable track metadata, bulk edits and cropped cover artwork.
+- Added Mutagen-based metadata and cover embedding for MP3, FLAC, MP4/M4A, Ogg/Opus, WAV and AIFF; writes verified exported copies while preserving source files and decoded audio.
+- Added M3U8/CUE generation, portable album folders/ZIP, optional continuous master, crossfade and loudness normalization. Existing arrangement-range rendering remains available.
+- Added asynchronous metadata scanning/export, format/interoperability documentation, license attribution and focused album round-trip tests.
+
+## Previous candidate
+
 # 0.1.0-alpha10 candidate
 
 - Add Album Maker for ordered timeline ranges, continuous album masters, metadata tagging, and background WAV/MP3/FLAC rendering.

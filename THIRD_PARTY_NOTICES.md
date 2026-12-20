@@ -14,6 +14,7 @@ Fusion Studio 0.1 alpha is independent GPL-3.0-only software. See LICENSE. Sourc
 |SDL2 via FFplay|zlib|https://www.libsdl.org/license.php|
 |DejaVu Sans system font|Bitstream Vera terms plus public-domain changes|https://dejavu-fonts.github.io/License.html|
 |Optional Demucs CLI|MIT for source, no checkpoint license assumed|https://github.com/facebookresearch/demucs/blob/main/LICENSE|
+|Mutagen|GPL-2.0-or-later; system `python3-mutagen`, Python standard library only|https://github.com/quodlibet/mutagen|
 
 See /usr/share/doc/<package>/copyright on the target for exact Debian build terms and transitive dependencies. dpkg-deb is a GPL build tool. CI uses actions/checkout and actions/upload-artifact under MIT. FFT-based analysis uses the published Krumhansl–Kessler key profiles (Krumhansl, Cognitive Foundations of Musical Pitch, 1990). No third-party inference runtime is packaged. Verify each model, training provenance and permitted uses separately before adding any download or redistribution feature.
 

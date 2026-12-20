@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-export PYTHONPATH="$PWD"
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 /usr/bin/python3 -c 'import PyQt5.sip' || { echo "System Python/PyQt5 ABI mismatch; install Debian python3-pyqt5." >&2; exit 1; }
 temp=$(mktemp -d)

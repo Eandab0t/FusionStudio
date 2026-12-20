@@ -2830,6 +2830,10 @@ class Studio(QMainWindow):
         dialog.exec_()
 
     def albumMaker(self):
+        from album_ui import AlbumStudio
+        AlbumStudio(self).exec_()
+
+    def arrangementAlbum(self):
         clips = self.audible()
         total = max([end(c) for c in clips] + [0])
         if total <= 0:

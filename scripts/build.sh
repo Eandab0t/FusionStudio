@@ -8,12 +8,12 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/DEBIAN" "$root/usr/share/fusion-studio" "$root/usr/bin" "$root/usr/share/doc/fusion-studio"
 cat > "$root/DEBIAN/control" <<END
 Package: fusion-studio
-Version: 0.1.0~alpha10
+Version: 0.1.0~alpha11
 Architecture: amd64
 Section: sound
 Priority: optional
 Maintainer: Fusion Studio Development <development@fusion.invalid>
-Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, ffmpeg (>= 7), libsdl2-2.0-0, ca-certificates, fonts-dejavu-core
+Depends: python3 (>= 3.11), python3-pyqt5, python3-numpy, python3-mutagen, ffmpeg (>= 7), libsdl2-2.0-0, ca-certificates, fonts-dejavu-core
 Recommends: qtwayland5
 Description: Offline timeline editor for local mashups (alpha)
  Arrange overlapping clips, sync, apply filters and export locally.
@@ -30,6 +30,8 @@ for size in 16 32 256; do
   install -Dm644 "packaging/fusion-studio-${size}.png" "$root/usr/share/icons/hicolor/${size}x${size}/apps/fusion-studio.png"
 done
 install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"
+install -m644 docs/ALBUM_MAKER.md "$root/usr/share/doc/fusion-studio/ALBUM_STUDIO.md"
+install -m644 docs/ALPHA11.md "$root/usr/share/doc/fusion-studio/ALPHA11.md"
 install -m644 LICENSE "$root/usr/share/doc/fusion-studio/copyright"
 find "$root" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha10_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha11_amd64.deb
