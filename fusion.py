@@ -765,6 +765,7 @@ class Studio(QMainWindow):
         self.register_ui_extension("prefabs", "Prefabs", self.showPrefabs, "prefabs")
         self.register_ui_extension("prefabsonline", "Prefabs Online (Internet Archive)",
                                    self.showPrefabsOnline)
+        self.register_ui_extension("mic", "Microphone Recorder", self.showMicRecorder)
         menu = self.menuBar()
         self.menuActions = {}
         self.checkingUpdate = False
@@ -872,7 +873,7 @@ class Studio(QMainWindow):
         ):
             control = QToolButton()
             control.setObjectName("nav-" + key)
-            control.setText({"downloads": "Media", "beatalign": "Align", "visualizer": "Visualize", "smartsync": "Sync", "prefabsonline": "Online"}.get(key, label))
+            control.setText({"downloads": "Media", "beatalign": "Align", "visualizer": "Visualize", "smartsync": "Sync", "prefabsonline": "Online", "mic": "Record"}.get(key, label))
             control.setAccessibleName(label)
             control.setToolTip(label)
             control.setIcon(icon({"prefabs": "library", "smartsync": "beatalign", "prefabsonline": "library"}.get(key, key)))
@@ -2782,6 +2783,20 @@ class Studio(QMainWindow):
             return
         dialog = PrefabsOnline(self, button, row)
         dialog.setObjectName("prefabsOnlineDialog")
+        dialog.show()
+        dialog.raise_()
+
+    def showMicRecorder(self):
+        if not self.addonEnabled("mic"):
+            QMessageBox.information(self, "Microphone Recorder",
+                                    "Enable Microphone Recorder in Extensions first.")
+            self.showTools()
+            return
+        from mic_recorder import MicRecorder
+        if self.findChild(QDialog, "micRecorderDialog"):
+            return
+        dialog = MicRecorder(self, button, row)
+        dialog.setObjectName("micRecorderDialog")
         dialog.show()
         dialog.raise_()
 
