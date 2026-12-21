@@ -14,6 +14,8 @@ from PyQt5.QtWidgets import (
     QGroupBox, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
+from ui_design import TOKENS
+
 KEYS = "1234QWERASDFZXCV"
 ORDER = tuple(range(12, 16)) + tuple(range(8, 12)) + tuple(range(4, 8)) + tuple(range(4))
 NAMES = ("KICK", "KICK 2", "SNARE", "SNARE LATE", "GHOST", "GHOST 2", "RIDE", "CRASH",
@@ -48,9 +50,23 @@ def read_pad_samples(lanes):
             groups.setdefault(path, []).append((number, lane))
     decoded = {}
     for path, entries in groups.items():
+        # The shared-decode path below only applies when every lane sharing
+        # this file defines its own "start"/"duration" region (e.g. several
+        # pads sliced from one longer recording). A whole-file sample pad
+        # (as produced by a plain kit import) has neither key, so computing
+        # start/end unconditionally here would raise a KeyError before the
+        # entry-count check below ever got a chance to route it to the
+        # simpler per-lane sample() path.
+        windowed = len(entries) >= 2 and all(
+            "start" in lane and "duration" in lane for _, lane in entries
+        )
+        if not windowed:
+            for number, lane in entries:
+                decoded[number] = sample(lane)
+            continue
         start = min(lane["start"] for _, lane in entries)
         end = max(lane["start"] + lane["duration"] for _, lane in entries)
-        if len(entries) < 2 or not 0 <= start < end <= 86404 or end-start > 12:
+        if not 0 <= start < end <= 86404 or end-start > 12:
             for number, lane in entries:
                 decoded[number] = sample(lane)
             continue
@@ -241,6 +257,11 @@ class Sampler(QWidget):
         controls.addWidget(row(button("Import kit…", self.import_kit),
                                button("Export kit…", self.export_kit), self.kit_pattern,
                                button("Load pattern", self.load_kit_pattern), self.kit_song))
+        self.kit_status = QLabel()
+        self.kit_status.setStyleSheet(f"color:{TOKENS['text_dim']};")
+        self.kit_status.setWordWrap(True)
+        controls.addWidget(self.kit_status)
+        self.kit_pattern.currentIndexChanged.connect(lambda _: self.update_kit_status())
         self.caption = QLabel()
         controls.addWidget(self.caption)
         self.params = {}
@@ -501,6 +522,7 @@ class Sampler(QWidget):
             self.paint_pad(number)
         lane = self.pad(self.selected)
         self.caption.setText(f"Pad {self.selected+1:02}  {lane.get('name', 'Empty')}")
+        self.update_kit_status()
         for name, (control, default) in self.params.items():
             control.blockSignals(True)
             control.setEnabled(bool(lane))
@@ -510,6 +532,26 @@ class Sampler(QWidget):
             else:
                 control.setValue(value)
             control.blockSignals(False)
+
+    def update_kit_status(self):
+        """Persistent status line: whether a kit is installed, and which bank
+        and pattern are active. Distinct from self.caption, which only shows
+        the currently selected pad."""
+        metadata = self.lab.pattern.get("kit_metadata", {})
+        imported = metadata.get("last_import")
+        bank_name = metadata.get("banks", {}).get(self.bank)
+        if imported:
+            text = f"Kit: {imported.get('name', 'Untitled')}"
+            if imported.get("creator"):
+                text += f" by {imported['creator']}"
+            text += f"  ·  Bank {self.bank}" + (f": {bank_name}" if bank_name else "")
+            if self.kit_patterns:
+                text += f"  ·  Pattern to load: {self.kit_pattern.currentText()}"
+        elif any(self.lab.pattern.get("pad_banks", {}).values()):
+            text = "Custom pads assigned (no kit imported yet)."
+        else:
+            text = "No kit installed. Use Import kit… to load pads, or Assign sample… to build your own."
+        self.kit_status.setText(text)
 
     def paint_pad(self, number, key=None):
         lane = self.pad(number)
