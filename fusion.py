@@ -2115,10 +2115,9 @@ class Studio(QMainWindow):
         )
         add(row("Quick effects", button("Clear", lambda: put(fx=[]))))
         add(row(
-            "Quick transition",
             button("Echo-out", self.quickTransitionOut,
                     "Echo + fade + filter sweep over the clip's last couple of seconds"),
-            button("Match loudness", self.matchLoudness,
+            button("Level match", self.matchLoudness,
                     "Measure this track and set its gain toward -14 LUFS"),
         ))
         add(row("Fade (s)", field("fade", 0.01, 30)))
