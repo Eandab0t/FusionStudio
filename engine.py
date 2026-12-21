@@ -338,6 +338,38 @@ def analyze(file, force=False, cancel=None):
     return data
 
 
+def quick_transition_out(d, fx, tail=2.0):
+    """Pure logic for the one-click 'Echo-out' transition: echo + fade +
+    low-pass sweep over a clip's last `tail` seconds (clamped to half the
+    clip). Returns (new_fx, gain_points, tone_points); callers own the edit."""
+    if d <= 0:
+        raise ValueError("Clip is too short for a transition.")
+    tail = min(tail, d / 2)
+    frac = round(1 - tail / d, 5)
+    new_fx = list(fx)
+    if "Echo" not in new_fx:
+        new_fx.append("Echo")
+    gain_points = sorted({0.0: 1.0, frac: 1.0, 1.0: 0.0}.items())
+    tone_points = sorted({0.0: 0.0, frac: 0.0, 1.0: 1.0}.items())
+    return new_fx, gain_points, tone_points
+
+
+def loudness_gain_offset(measured_lufs, target=-14.0, limit=12.0):
+    """dB to add to a clip's static gain to move it toward `target` LUFS,
+    clamped to +/-`limit` dB so one bad measurement can't silence or clip a
+    track outright."""
+    return max(-limit, min(limit, target - measured_lufs))
+
+
+def measure_loudness_args(m):
+    """Build the ffmpeg args to measure one analyzed track's integrated
+    loudness (LUFS) and true peak, full length, via the same ebur128 graph
+    Mix Health already uses for a whole arrangement. Run with
+    jobs.mix_health(args, m["duration"], cancel, report) -> (lufs, peak)."""
+    c = clip(m, 0)
+    return graph([c], 0, stop=m["duration"], measure=True, offline=True)
+
+
 def clip(m, lane, start=0):
     result = dict(
         id=uid(),

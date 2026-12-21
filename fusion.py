@@ -2114,6 +2114,13 @@ class Studio(QMainWindow):
             )
         )
         add(row("Quick effects", button("Clear", lambda: put(fx=[]))))
+        add(row(
+            "Quick transition",
+            button("Echo-out", self.quickTransitionOut,
+                    "Echo + fade + filter sweep over the clip's last couple of seconds"),
+            button("Match loudness", self.matchLoudness,
+                    "Measure this track and set its gain toward -14 LUFS"),
+        ))
         add(row("Fade (s)", field("fade", 0.01, 30)))
 
         def toggle(k):
@@ -2182,6 +2189,42 @@ class Studio(QMainWindow):
             points[fraction if fade_in else 1 - fraction] = 1
         self.edit(
             lambda: c.update(gain_points=sorted(points.items()), gain_mode="Linear")
+        )
+
+    def quickTransitionOut(self):
+        """One click: echo tail + fade-out + low-pass sweep, composed from
+        the existing Echo fx, gain envelope and filter-automation
+        primitives (no new ffmpeg filter). Logic lives in engine.py."""
+        c = self.one()
+        fx, gain_points, tone_points = quick_transition_out(duration(c), c["fx"])
+        self.edit(lambda: c.update(
+            fx=fx, gain_points=gain_points, gain_mode="Linear", tone_points=tone_points,
+        ))
+
+    def matchLoudness(self):
+        """Measure this clip's source track and nudge its (existing) static
+        gain field toward -14 LUFS integrated, reusing the Mix Health
+        ebur128 measurement graph instead of a new analysis pass."""
+        c = self.one()
+        m = self.media.get(c["path"])
+        if not m:
+            raise ValueError("Analyze this track in the Library first.")
+        args = measure_loudness_args(m)
+        target = -14.0
+
+        def complete(levels):
+            loudness, _peak = levels
+            offset = round(loudness_gain_offset(loudness, target), 1)
+            self.edit(lambda: c.update(gain=offset))
+            self.msg.setText(
+                f"Measured {loudness:.1f} LUFS • gain set to {offset:+.1f} dB toward {target:.0f} LUFS"
+            )
+
+        self.job(
+            lambda: jobs.mix_health(args, m["duration"], self.cancel, self._reportJobProgress),
+            complete,
+            True,
+            label="loudness match",
         )
 
     def downbeat(self):
