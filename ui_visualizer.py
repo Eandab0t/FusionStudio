@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 from PyQt5.QtCore import QPointF, Qt, QTimer
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
@@ -15,7 +15,12 @@ import jobs
 from ui_design import TOKENS
 
 STYLES = ("Circular spectrum", "Radial bars", "Linear bars", "Mirrored waveform",
-          "Pulse rings", "Geometric pulse")
+          "Pulse rings", "Geometric pulse", "Circular wave")
+
+# How far (in degrees) the restrained hue sweep drifts from the user's chosen
+# accent color at the last band -- small enough to stay one recognizable hue
+# family, not a rainbow cycle.
+HUE_SWEEP_RANGE = 36
 
 
 def audio_features(pcm):
@@ -76,22 +81,67 @@ class Preview(QWidget):
             p.save()
             p.translate(cx, cy)
             p.rotate(c.rotation.value())
+            if style in (0, 6):
+                # Pulsing center disc: radius breathes with the existing
+                # overall audio level, same signal already driving "Pulse
+                # rings"/"Geometric pulse" -- no new audio analysis needed.
+                p.save()
+                disc = QColor(c.color)
+                disc.setAlpha(70)
+                p.setBrush(disc)
+                p.setPen(Qt.NoPen)
+                p.drawEllipse(QPointF(), span * (.16 + c.level * .22), span * (.16 + c.level * .22))
+                p.restore()
             if style < 2:
+                base_hue = QColor(c.color).hue()
+                round_pen = QPen(QColor(c.color), 2)
+                round_pen.setCapStyle(Qt.RoundCap)
                 for i, band in enumerate(bands):
                     p.save()
                     p.rotate(i * 360 / len(bands))
                     start = span / 2 if style == 0 else span / 4
+                    if style == 0 and base_hue >= 0:
+                        # Restrained hue sweep: drifts a few tens of degrees
+                        # across the ring, staying in the chosen color's
+                        # family rather than cycling the full spectrum.
+                        drift = HUE_SWEEP_RANGE * i / max(1, len(bands) - 1)
+                        tint = QColor(c.color)
+                        tint.setHsv((base_hue + round(drift)) % 360, tint.saturation(), tint.value())
+                        round_pen.setColor(tint)
+                    p.setPen(round_pen)
                     p.drawLine(QPointF(0, -start), QPointF(0, -(start+band*span*.55)))
                     p.restore()
             elif style == 4:
                 for i in range(1, 4):
                     radius = span * (i*.24 + c.level*.6)
                     p.drawEllipse(QPointF(), radius, radius)
-            else:
+            elif style == 5:
                 radius = span * (.38 + c.level)
                 p.drawPolygon(QPolygonF([QPointF(radius*math.cos(i*math.tau/6),
                                                 radius*math.sin(i*math.tau/6))
                                          for i in range(6)]))
+            else:
+                # Circular wave: one smooth closed curve traced through the
+                # same 32 band values "Circular spectrum" draws as spokes,
+                # via quadratic segments through each point's own midpoint
+                # (the classic smooth-closed-polygon trick) instead of sharp
+                # vertices.
+                n = len(bands)
+                pts = [QPointF((span/2 + band*span*.55) * math.sin(i*math.tau/n),
+                               -(span/2 + band*span*.55) * math.cos(i*math.tau/n))
+                       for i, band in enumerate(bands)]
+                path = QPainterPath()
+                mid = lambda a, b: QPointF((a.x()+b.x())/2, (a.y()+b.y())/2)
+                path.moveTo(mid(pts[-1], pts[0]))
+                for i in range(n):
+                    path.quadTo(pts[i], mid(pts[i], pts[(i+1) % n]))
+                fill = QColor(c.color)
+                fill.setAlpha(50)
+                p.setBrush(fill)
+                wave_pen = QPen(QColor(c.color), 2)
+                wave_pen.setJoinStyle(Qt.RoundJoin)
+                p.setPen(wave_pen)
+                p.drawPath(path)
             p.restore()
         p.setFont(QFont("DejaVu Sans", 10))
         p.setPen(QColor(TOKENS["text"]))
@@ -218,6 +268,18 @@ class Visualizer(QDialog):
     def done(self, result):
         self.stop()
         super().done(result)
+
+    def hideEvent(self, event):
+        # Stop visualization work (FFT, repaint) the moment this workspace
+        # becomes inactive, rather than waiting up to one tick interval for
+        # the existing isVisible() check in tick() to notice.
+        self.stop()
+        super().hideEvent(event)
+
+    def changeEvent(self, event):
+        if event.type() == event.WindowStateChange and self.isMinimized():
+            self.stop()
+        super().changeEvent(event)
 
     def export(self, waveform):
         if self.studio.busy:
