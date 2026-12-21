@@ -185,3 +185,60 @@ class MeasureLoudnessArgs(unittest.TestCase):
         joined = " ".join(args)
         self.assertIn("ebur128", joined)
         self.assertIn(m["path"], joined)
+
+
+class LevelMatchGain(unittest.TestCase):
+    def test_adds_correction_to_nonzero_existing_gain(self):
+        # Existing manual +3dB must be respected, not discarded: a quiet
+        # (-20 LUFS) source wants +6dB of correction, landing at +9dB.
+        result = level_match_gain(current_gain=3.0, measured_lufs=-20.0, measured_peak=-18.0)
+        self.assertAlmostEqual(result["gain"], 9.0)
+        self.assertFalse(result["peak_limited"])
+
+    def test_on_target_quiet_peak_is_a_no_op_beyond_existing_gain(self):
+        result = level_match_gain(current_gain=2.0, measured_lufs=-14.0, measured_peak=-20.0)
+        self.assertAlmostEqual(result["gain"], 2.0)
+        self.assertAlmostEqual(result["predicted_lufs"], -14.0)
+        self.assertFalse(result["peak_limited"])
+
+    def test_correction_is_clamped_to_max_correction(self):
+        result = level_match_gain(current_gain=0.0, measured_lufs=-40.0, measured_peak=-30.0,
+                                   max_correction=12.0)
+        self.assertAlmostEqual(result["gain"], 12.0)
+        result = level_match_gain(current_gain=0.0, measured_lufs=10.0, measured_peak=-5.0,
+                                   max_correction=12.0)
+        self.assertAlmostEqual(result["gain"], -12.0)
+
+    def test_quiet_but_peaky_material_is_capped_by_true_peak_not_overstated(self):
+        # -24 LUFS wants +10dB of correction, but the source already peaks
+        # at -3 dBTP, so +10dB would predict +7 dBTP -- well past clipping.
+        # The -1 dBTP ceiling must win, and the result must say so honestly
+        # rather than claim the -14 LUFS target was reached.
+        result = level_match_gain(current_gain=0.0, measured_lufs=-24.0, measured_peak=-3.0)
+        self.assertTrue(result["peak_limited"])
+        self.assertAlmostEqual(result["predicted_peak"], -1.0)
+        self.assertLess(result["predicted_lufs"], -14.0)
+        self.assertAlmostEqual(result["gain"], 2.0)  # just enough to reach -1 dBTP from -3
+
+    def test_result_is_clamped_to_ui_supported_gain_range(self):
+        # A clip already sitting at the UI's gain floor, asked for a large
+        # additional negative correction, must not go further out of range.
+        result = level_match_gain(current_gain=-58.0, measured_lufs=10.0, measured_peak=5.0,
+                                   gain_range=(-60.0, 18.0))
+        self.assertGreaterEqual(result["gain"], -60.0)
+        self.assertLessEqual(result["gain"], 18.0)
+
+
+class HasClipAutomation(unittest.TestCase):
+    def test_empty_or_missing_points_is_not_automation(self):
+        self.assertFalse(has_clip_automation(None))
+        self.assertFalse(has_clip_automation([]))
+
+    def test_single_point_is_not_automation(self):
+        self.assertFalse(has_clip_automation([(0.0, 1.0)]))
+
+    def test_flat_line_is_not_automation(self):
+        self.assertFalse(has_clip_automation([(0.0, 1.0), (1.0, 1.0)]))
+
+    def test_varying_curve_is_automation(self):
+        self.assertTrue(has_clip_automation([(0.0, 1.0), (0.5, 0.4), (1.0, 0.0)]))

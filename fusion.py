@@ -2193,31 +2193,60 @@ class Studio(QMainWindow):
     def quickTransitionOut(self):
         """One click: echo tail + fade-out + low-pass sweep, composed from
         the existing Echo fx, gain envelope and filter-automation
-        primitives (no new ffmpeg filter). Logic lives in engine.py."""
+        primitives (no new ffmpeg filter). Logic lives in engine.py.
+
+        A generic echo-out envelope can't be safely merged with whatever
+        curve a user may have already drawn on this clip, so rather than
+        silently overwrite real automation, this confirms first; the clip
+        is left completely untouched if the user declines."""
         c = self.one()
+        if has_clip_automation(c.get("gain_points")) or has_clip_automation(c.get("tone_points")):
+            if QMessageBox.question(
+                self, "Replace existing automation?",
+                "This clip already has a gain or filter automation curve drawn on it. "
+                "Quick Transition will replace it with the echo-out envelope and cannot "
+                "combine the two. Replace it?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            ) != QMessageBox.Yes:
+                return
         fx, gain_points, tone_points = quick_transition_out(duration(c), c["fx"])
         self.edit(lambda: c.update(
             fx=fx, gain_points=gain_points, gain_mode="Linear", tone_points=tone_points,
         ))
 
     def matchLoudness(self):
-        """Measure this clip's source track and nudge its (existing) static
-        gain field toward -14 LUFS integrated, reusing the Mix Health
-        ebur128 measurement graph instead of a new analysis pass."""
+        """Measure this clip's source track and adjust its existing gain
+        toward -14 LUFS integrated, reusing the Mix Health ebur128
+        measurement graph instead of a new analysis pass. Adds the
+        correction to the clip's current gain (never discards it) and
+        respects a -1 dBTP true-peak safety ceiling, reporting honestly
+        if that ceiling -- not the LUFS target -- decided the result."""
         c = self.one()
         m = self.media.get(c["path"])
         if not m:
             raise ValueError("Analyze this track in the Library first.")
         args = measure_loudness_args(m)
         target = -14.0
+        current_gain = c.get("gain", 0)
 
         def complete(levels):
-            loudness, _peak = levels
-            offset = round(loudness_gain_offset(loudness, target), 1)
-            self.edit(lambda: c.update(gain=offset))
-            self.msg.setText(
-                f"Measured {loudness:.1f} LUFS • gain set to {offset:+.1f} dB toward {target:.0f} LUFS"
-            )
+            loudness, peak = levels
+            result = level_match_gain(current_gain, loudness, peak, target)
+            self.edit(lambda: c.update(gain=result["gain"]))
+            if result["peak_limited"]:
+                self.msg.setText(
+                    f"Measured {loudness:.1f} LUFS, {peak:.1f} dBTP true peak • "
+                    f"gain set to {result['gain']:+.1f} dB, limited by true-peak "
+                    f"safety (-1 dBTP) • predicted {result['predicted_lufs']:.1f} LUFS, "
+                    f"not the {target:.0f} LUFS target"
+                )
+            else:
+                self.msg.setText(
+                    f"Measured {loudness:.1f} LUFS, {peak:.1f} dBTP true peak • "
+                    f"gain set to {result['gain']:+.1f} dB • predicted "
+                    f"{result['predicted_lufs']:.1f} LUFS, {result['headroom']:.1f} dB "
+                    f"true-peak headroom"
+                )
 
         self.job(
             lambda: jobs.mix_health(args, m["duration"], self.cancel, self._reportJobProgress),
