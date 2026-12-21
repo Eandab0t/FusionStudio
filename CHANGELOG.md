@@ -1,3 +1,25 @@
+# 0.1.0-alpha11 candidate
+
+- Expanded Album Maker into Album Studio with saved `.falbum` projects, missing-media relinking, audio/project-media import, reorderable track metadata, bulk edits and cropped cover artwork.
+- Added Mutagen-based metadata and cover embedding for MP3, FLAC, MP4/M4A, Ogg/Opus, WAV and AIFF; writes verified exported copies while preserving source files and decoded audio.
+- Added M3U8/CUE generation, portable album folders/ZIP, optional continuous master, crossfade and loudness normalization. Existing arrangement-range rendering remains available.
+- Added asynchronous metadata scanning/export, format/interoperability documentation, license attribution and focused album round-trip tests.
+
+## Previous candidate
+
+# 0.1.0-alpha10 candidate
+
+- Add Album Maker for ordered timeline ranges, continuous album masters, metadata tagging, and background WAV/MP3/FLAC rendering.
+- Replace the shared editor-job cancellation/callback slot with independent tracked tasks and a shared two-slot processing budget (one in Eco); editing/playback stay available while tasks run.
+- Add focused album rendering, dialog and overlapping-job regression coverage.
+
+# 0.1.0-alpha9 candidate
+
+- Persist validated source-time / musical-beat maps with clips; allow manual anchor and downbeat edits in Beat Alignment while preserving old project behavior.
+- Refine the native graphite interface with consistent focus, selection, list, splitter, slider and toolbar states.
+- Fix inspector width behavior so controls remain visible without a horizontal scroll strip at 1280×720.
+- Keep the existing Qt/Python, FFmpeg/Rubber Band, NumPy and SDL playback architecture. Matched synthetic workstation probes did not demonstrate a performance or battery benefit from rewriting it.
+
 # 0.1.0-alpha8 candidate
 
 - Add validated, reusable Beat Lab `.fskit` import/export with content-hash deduplication and editable starter patterns.
@@ -59,3 +81,10 @@ Adds Download Media, background manager, optional pinned yt-dlp setup, local FFm
 - Added the native 16-pad sampler, local Amen-source reconstruction, sample controls, live overdub, and A–F pattern chaining.
 
 - Added a settings hub, extension discovery, schema backups, persistent content-based analysis caching, media recovery guidance, Beat Lab jam isolation, and finer timeline snapping.
+# 0.1.0-alpha12 candidate
+
+- Adds a reviewed, link-out Prefabs source catalog with local manual import and visible licensing notes, including a CC BY-NC non-commercial warning.
+- Adds an editor Jobs view with per-task progress, cancellation, completion history and output reservations; existing work continues in background workers.
+- Adds a persistent linked Beat Lab song arrangement timeline up to 32 bars with project and `.fskit` persistence.
+- Adds the modular Settings/Performance/Extensions organization, user-extension lifecycle, low-power preview controls and developer test interpreter fixes.
+- Candidate package is not a stable release; physical Surface Pro 7 battery, thermal, audio-device and touchscreen validation remain open.

@@ -1,6 +1,6 @@
 """Graphite colors and vector glyphs from the approved V2 design."""
 from functools import lru_cache
-from PyQt5.QtGui import QIcon, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QPixmap
 
 TOKENS = {
     # Surfaces — warm graphite, not true black (true black reads cheap;
@@ -70,10 +70,14 @@ _ICONS = {
     "drag": '<circle cx="9" cy="6" r="1.4" fill="{c}"/><circle cx="15" cy="6" r="1.4" fill="{c}"/><circle cx="9" cy="12" r="1.4" fill="{c}"/><circle cx="15" cy="12" r="1.4" fill="{c}"/><circle cx="9" cy="18" r="1.4" fill="{c}"/><circle cx="15" cy="18" r="1.4" fill="{c}"/>',
 }
 
-@lru_cache(maxsize=32)
-def icon(name):
-    body = _ICONS[name].format(c=TOKENS["text"])
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24">{body}</svg>'
+@lru_cache(maxsize=128)
+def icon(name, color=None, size=40):
+    color = QColor(color or TOKENS["text"])
+    if name not in _ICONS or not color.isValid():
+        raise ValueError("Unknown icon or invalid icon color.")
+    size = max(8, min(128, int(size)))
+    body = _ICONS[name].format(c=color.name())
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 24 24">{body}</svg>'
     pixels = QPixmap()
     pixels.loadFromData(svg.encode(), "SVG")
     return QIcon(pixels)

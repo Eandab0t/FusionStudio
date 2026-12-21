@@ -1,3 +1,4 @@
+import copy
 import os
 import tempfile
 import time
@@ -80,7 +81,7 @@ import numpy as np
 import wave
 from unittest.mock import patch
 from beatlab import KIT, NOTES, RATE
-from PyQt5.QtWidgets import QFileDialog, QInputDialog
+from PyQt5.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 dialog = BeatLab(studio, new_pattern(174), button, row, spin)
 dialog.resize(1120, 640)
@@ -162,3 +163,73 @@ while studio.busy and time.monotonic() < deadline:
     QTest.qWait(20)
 assert studio.d["beat_patterns"][linked["beat_pattern"]] == composition
 print("Composition: A minor bass, edited polyphonic chords, sample chopping, export and reopen passed")
+
+# Build, jam-preview, discard, keep and render a 22-bar song from three linked blocks.
+from song_arrangement import expand_arrangement
+dialog.resize(1280, 720)
+QTest.qWait(60)
+assert dialog.size().width() == 1280 and dialog.size().height() == 720
+assert "Pad 1" in dialog.sampler.pads[0].accessibleName()
+assert "KICK" in dialog.sampler.pads[0].text()
+assert dialog.sampler.banks.currentText().startswith("A ·")
+dialog.mode.setCurrentIndex(4)
+assert dialog.arrange_take("A", 0, 0)
+dialog.song_bars.setValue(20)
+assert dialog.arrange_take("A", 18, 1)
+assert dialog.arrange_take("A", 4, 0)
+accepted_arrangement = copy.deepcopy(dialog.pattern["song_arrangement"])
+assert accepted_arrangement["bars"] == 22
+assert len(accepted_arrangement["blocks"]) == 3
+assert dialog.table.item(0, 0).text() == "A · Take A"
+assert "missing" not in dialog.table.item(0, 0).toolTip().lower()
+
+# A Jam preview uses the pending linked arrangement; discard restores its prior state.
+pre_jam_pattern = copy.deepcopy(dialog.pattern)
+dialog.jam()
+middle = next(b for b in dialog.pattern["song_arrangement"]["blocks"] if b["start_bar"] == 4)
+assert dialog.move_song_block(middle["id"], 0, 8)
+dialog.remember()
+dialog.pattern["hits"]["0:60"] = {"velocity": .35}
+dialog.redraw()
+assert "0:60" in expand_arrangement(dialog.pattern)["hits"]
+dialog.output("preview")
+deadline = time.monotonic() + 20
+while (studio.busy or dialog.pending) and time.monotonic() < deadline:
+    QTest.qWait(20)
+assert studio.player and studio.beat_preview.is_file()
+dialog.stop_preview()
+with patch("beatlab.QMessageBox.question", return_value=QMessageBox.No):
+    dialog.jam()
+assert dialog.pattern == pre_jam_pattern
+
+# Keep a second Jam edit and send the linked song as one rendered Studio clip.
+dialog.jam()
+middle = next(b for b in dialog.pattern["song_arrangement"]["blocks"] if b["start_bar"] == 4)
+assert dialog.move_song_block(middle["id"], 0, 8)
+with patch("beatlab.QMessageBox.question", return_value=QMessageBox.Yes):
+    dialog.jam()
+assert next(b for b in dialog.pattern["song_arrangement"]["blocks"]
+            if b["id"] == middle["id"])["start_bar"] == 8
+dialog.store()
+arranged_id = dialog.pattern["id"]
+studio.save()
+studio.load(str(project))
+deadline = time.monotonic() + 12
+while studio.busy and time.monotonic() < deadline:
+    QTest.qWait(20)
+restored = studio.d["beat_patterns"][arranged_id]
+assert restored["song_arrangement"]["bars"] == 22
+assert len(restored["song_arrangement"]["blocks"]) == 3
+assert expand_arrangement(restored)["bars"] == 22
+dialog.output("timeline")
+deadline = time.monotonic() + 20
+while (studio.busy or dialog.pending) and time.monotonic() < deadline:
+    QTest.qWait(20)
+song_clip = studio.d["clips"][-1]
+assert song_clip.get("beat_pattern") == arranged_id
+assert studio.d["beat_patterns"][arranged_id]["song_arrangement"]["bars"] == 22
+assert len(studio.d["beat_patterns"][arranged_id]["song_arrangement"]["blocks"]) == 3
+song_media = studio.media[song_clip["path"]]
+expected_seconds = 22 * 4 * 60 / 174
+assert abs(song_media["duration"] - expected_seconds) < 1 / RATE
+print("Beat Lab: 22-bar song saved, reopened and rendered into the Studio timeline")

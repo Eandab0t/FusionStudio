@@ -8,6 +8,7 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import QDesktopServices, QPixmap, QImageReader
 import acquisition as backend
 from engine import analyze, atomic, clip, uid
+from jobs import BACKGROUND
 
 
 def btn(label, fn):
@@ -69,14 +70,14 @@ def failure_advice(error):
         (("unsupported", "no audio stream"),
          "Unsupported media", "Choose a supported individual item or import a local file."),
         (("unavailable", "404", "removed"), "Media unavailable", "Check that the original item is still available."),
-        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Addons."),
+        (("integrity", "sha-256"), "Integrity verification failed", "Retry the verified installation from Extensions."),
         (("install verified downloader", "extract", "update yt-dlp"),
-         "Downloader needs attention", "Check or repair the verified downloader in Addons."),
+         "Downloader needs attention", "Check or repair the verified downloader in Extensions."),
     )
     if isinstance(error, InterruptedError):
         return "Cancelled", "Choose Retry to restart the job."
     return next(((title, action) for words, title, action in cases if any(w in detail for w in words)),
-                ("Media job failed", "Check the input, output folder, and Addons status before retrying."))
+                ("Media job failed", "Check the input, output folder, and Extensions status before retrying."))
 
 
 class Worker(QRunnable):
@@ -95,25 +96,26 @@ class Worker(QRunnable):
             m.updateJob.emit(k, int(p), s)
 
         try:
-            backend.check(ev)
-            report(0, "Running")
-            if j["type"] == "install":
-                value = backend.setup(ev, report)
-            elif j["type"] == "install-stems":
-                value = backend.setup_separator(ev, report)
-            elif j["type"] in ("remove-media", "remove-stems"):
-                value = backend.remove_optional(j["type"])
-            elif j["type"] == "info":
-                info = backend.inspect_url(j["src"], ev, report)
-                try:
-                    data = backend.thumbnail(info)
-                except Exception:
-                    data = b""
-                value = (info, data)
-            elif j["type"] == "inspect":
-                value = analyze(j["src"], cancel=ev)
-            else:
-                value = backend.execute(j["src"], j["remote"], j["opt"], ev, report)
+            with BACKGROUND.slot(ev):
+                backend.check(ev)
+                report(0, "Running")
+                if j["type"] == "install":
+                    value = backend.setup(ev, report)
+                elif j["type"] == "install-stems":
+                    value = backend.setup_separator(ev, report)
+                elif j["type"] in ("remove-media", "remove-stems"):
+                    value = backend.remove_optional(j["type"])
+                elif j["type"] == "info":
+                    info = backend.inspect_url(j["src"], ev, report)
+                    try:
+                        data = backend.thumbnail(info)
+                    except Exception:
+                        data = b""
+                    value = (info, data)
+                elif j["type"] == "inspect":
+                    value = analyze(j["src"], cancel=ev)
+                else:
+                    value = backend.execute(j["src"], j["remote"], j["opt"], ev, report)
             m.endJob.emit(k, value)
         except Exception as exc:
             m.endJob.emit(k, exc)
@@ -147,7 +149,7 @@ class Manager(QDialog):
         dl = page("Download Media")
         local = page("Convert local files")
         self.addons = QDialog(self.w)
-        self.addons.setWindowTitle("Addon Manager")
+        self.addons.setWindowTitle("Fusion Studio · Extensions")
         self.addons.resize(600, 530)
         addons_layout = QVBoxLayout(self.addons)
         addon_scroll = QScrollArea()
@@ -201,7 +203,7 @@ class Manager(QDialog):
         self.deps.setText("Check installed extension versions.")
         self.versions_pending = False
         self.versionsReady.connect(self.showVersions)
-        description = QLabel("Media Downloader and Stem Separation install on demand. Beat Lab ships disabled and loads when opened.")
+        description = QLabel("Manage optional processing extensions here. Media Downloads, Library and Conversion remain separate tools.")
         description.setWordWrap(True)
         tools.addWidget(description)
         tools.addWidget(self.deps)
@@ -221,7 +223,7 @@ class Manager(QDialog):
             )
         )
         search = QLineEdit()
-        search.setPlaceholderText("Find an addon")
+        search.setPlaceholderText("Find an extension")
         tools.addWidget(search)
         self.addon_checks = {}
         self.addon_rows = {}
@@ -235,6 +237,25 @@ class Manager(QDialog):
             group.setLayout(row(check, view))
             self.addon_rows[key] = (group, view)
             tools.addWidget(group)
+        user_heading = QLabel("User extensions · manual install")
+        user_heading.setObjectName("userExtensionsHeading")
+        tools.addWidget(user_heading)
+        self.user_extension_path = QLabel(str(self.w.userExtensionHost.directory))
+        self.user_extension_path.setTextFormat(Qt.PlainText)
+        self.user_extension_path.setToolTip(str(self.w.userExtensionHost.directory))
+        self.user_extension_path.setWordWrap(True)
+        tools.addWidget(self.user_extension_path)
+        tools.addLayout(row(
+            btn("Open extensions folder", self.openUserExtensionFolder),
+            btn("Authoring guide", self.openExtensionGuide),
+        ))
+        self.user_extension_panel = QWidget()
+        self.user_extension_layout = QVBoxLayout(self.user_extension_panel)
+        self.user_extension_layout.setContentsMargins(0, 0, 0, 0)
+        self.user_extension_layout.setSpacing(3)
+        tools.addWidget(self.user_extension_panel)
+        self.user_extension_rows = {}
+        self.refreshUserExtensions()
         search.textChanged.connect(self.filterAddons)
         tools.addWidget(btn("Show job progress", self.show))
         tools.addWidget(btn("Restart Fusion Studio", self.w.restart))
@@ -274,16 +295,14 @@ class Manager(QDialog):
         self.auto.setChecked(True)
         self.slots = QSpinBox()
         self.slots.setRange(1, 4)
-        self.slots.setValue(2)
-        self.slots.valueChanged.connect(self.pool.setMaxThreadCount)
+        self.slots.setValue(max(1, min(4, w.prefs.value("mediaWorkerLimit", 2, type=int))))
+        self.slots.valueChanged.connect(self.workerLimitChanged)
         outer.addLayout(
             row(
                 "Save to",
                 self.folder,
                 btn("Browse…", self.directory),
                 self.auto,
-                "Workers",
-                self.slots,
             )
         )
         self.list = QTreeWidget()
@@ -345,6 +364,13 @@ class Manager(QDialog):
         self.versions_pending = True
         threading.Thread(target=self.readVersions, daemon=True).start()
 
+    def workerLimitChanged(self, value):
+        if self.w.eco:
+            return
+        self.w.prefs.setValue("mediaWorkerLimit", value)
+        self.w.previousWorkers = value
+        self.pool.setMaxThreadCount(value)
+
     def showVersions(self, result):
         self.versions_pending = False
         self.deps.setText(result)
@@ -398,9 +424,69 @@ class Manager(QDialog):
 
     def showAddons(self):
         self.refreshAddonChecks()
+        self.refreshUserExtensions()
         self.addons.show()
         self.addons.raise_()
         self.versions()
+
+    def openUserExtensionFolder(self):
+        self.w.userExtensionHost.directory.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.w.userExtensionHost.directory)))
+
+    def openExtensionGuide(self):
+        path = Path(__file__).resolve().parent / "docs" / "EXTENSIONS.md"
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def extensionDetails(self, info):
+        message = info.error or info.description or "No additional details."
+        QMessageBox.information(self, info.name, message)
+
+    def updateUserExtensionStatus(self, key, error):
+        record = self.user_extension_rows.get(key)
+        if record:
+            record[2].setText("Error")
+            record[2].setToolTip(error)
+
+    def refreshUserExtensions(self):
+        if not hasattr(self, "user_extension_layout"):
+            return
+        while self.user_extension_layout.count():
+            item = self.user_extension_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.user_extension_rows = {}
+        host = self.w.userExtensionHost
+        records = host.refresh()
+        for key, info in records.items():
+            row_widget = QWidget()
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(2, 1, 2, 1)
+            check = QCheckBox(info.name)
+            check.setObjectName("user-extension-" + key)
+            check.setToolTip(info.description or info.name)
+            check.setChecked(key in host.loaded)
+            check.setEnabled(not info.error or info.error.startswith(("Runtime error:", "Could not load:")))
+            status_text = "Error" if info.error else (
+                "Loaded" if key in host.loaded else
+                "Review update" if info.needs_review else "Disabled")
+            status = QLabel(status_text)
+            status.setObjectName("user-extension-status-" + key)
+            status.setToolTip(info.error or ("Extension files changed since approval; review before enabling."
+                                              if info.needs_review else status_text))
+            details = btn("Details", lambda info=info: self.extensionDetails(info))
+            details.setMaximumWidth(72)
+            row_layout.addWidget(check, 1)
+            row_layout.addWidget(status)
+            row_layout.addWidget(details)
+            self.user_extension_layout.addWidget(row_widget)
+            self.user_extension_rows[key] = (row_widget, check, status)
+            check.toggled.connect(
+                lambda enabled, key=key: self.w.setUserExtensionEnabled(key, enabled))
+        if not records:
+            empty = QLabel("No local extensions found. Extensions start disabled.")
+            empty.setObjectName("userExtensionsEmpty")
+            self.user_extension_layout.addWidget(empty)
 
     def install(self):
         if self.active() or self.w.busy:
@@ -421,7 +507,7 @@ class Manager(QDialog):
             "remove-media": "Remove the optional downloader? Existing media stays on disk. Fusion Studio restarts when finished.",
         }
         if self.w.ask(prompts[kind]):
-            self.submit(kind, "Addons")
+            self.submit(kind, "Extensions")
 
     def switch(self, i):
         self.fmt.clear()
@@ -445,7 +531,7 @@ class Manager(QDialog):
         self.stream.addItem("Automatic stream")
         self.pic.clear()
         self.summary.setText(
-            "Get details for a single link. Use Addons to install the optional downloader."
+            "Get details for a single link. Use Extensions to install the optional downloader."
             if not backend.WHEEL.is_file()
             else "Get details for a single link or queue multiple URLs."
         )
@@ -461,7 +547,7 @@ class Manager(QDialog):
         if not urls:
             raise ValueError("Paste at least one URL.")
         if not backend.installed():
-            raise ValueError("Open Addons and install the verified downloader.")
+            raise ValueError("Open Extensions and install the verified downloader.")
         return urls
 
     def details(self):
@@ -632,7 +718,7 @@ class Manager(QDialog):
             if not self.active() and not self.w.busy:
                 QMessageBox.information(
                     self,
-                    "Addons",
+                    "Extensions",
                     message + " Fusion Studio will now reopen your project.",
                 )
                 self.w.restart()
@@ -733,7 +819,7 @@ class Manager(QDialog):
         box = QMessageBox(QMessageBox.Warning, "Media diagnostics", title, QMessageBox.Close, self)
         box.setInformativeText(action)
         retry = box.addButton("Retry", QMessageBox.ActionRole)
-        repair = box.addButton("Addons", QMessageBox.ActionRole)
+        repair = box.addButton("Extensions", QMessageBox.ActionRole)
         copy = box.addButton("Copy diagnostics", QMessageBox.ActionRole)
         save = box.addButton("Save diagnostics…", QMessageBox.ActionRole)
         # Provider verification, sign-in, and other remedies above are self-serve.

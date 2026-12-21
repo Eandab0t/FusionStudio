@@ -19,7 +19,7 @@ Battery Saver continues to cap Manager workers at one. The SDL queue capacity, F
 
 ## Smart Sync
 
-Enable Smart Sync from Addons. Select a backing clip and use Analyze only, Synchronize selected or Synchronize project. Review the local-tempo notes and check each proposed correction before applying. The backing clip is preserved. Changes are one undoable project edit. Silence, uncertain pulse, suspected variable tempo and large stretches are left for manual review. Offset estimation still uses the existing source beat anchor. AAC/MP3/WAV source files are never rewritten.
+Enable Smart Sync from Extensions. Select a backing clip and use Analyze only, Synchronize selected or Synchronize project. Review the local-tempo notes and check each proposed correction before applying. The backing clip is preserved. Changes are one undoable project edit. Silence, uncertain pulse, suspected variable tempo and large stretches are left for manual review. Offset estimation still uses the existing source beat anchor. AAC/MP3/WAV source files are never rewritten.
 
 Smart Sync reuses cached analysis envelopes and the NumPy rhythm estimator. Its 12-second estimates can flag some tempo drift, but are not a full beat map. Local estimates are recomputed per review. No worker decodes audio twice for Smart Sync. A mixed stereo file can be inspected in the context of another reference, but stretching that file cannot independently realign its component layers.
 

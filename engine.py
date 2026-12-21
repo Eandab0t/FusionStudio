@@ -8,7 +8,26 @@ import numpy as np
 CACHE = Path.home() / ".cache/fusion-studio"
 KEYS = "C C# D Eb E F F# G Ab A Bb B".split()
 NOTES = [k + s for s in ("", "m") for k in KEYS]
-FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "2"]
+# -filter_complex_threads 1 (not the ffmpeg default of one thread per CPU,
+# and deliberately not 2): on ffmpeg 7.1.6 (Debian 13's CI container),
+# -filter_complex_threads 2 truncates a multi-input acrossfade+loudnorm
+# graph to roughly half its real length -- a confirmed ffmpeg filter-
+# threading bug, not ours (see tests/diag_crossfade.py and
+# tests/test_album_studio.py::test_continuous_master_is_gapless_and_validated,
+# which caught it). Single-threaded filter execution sidesteps that bug and
+# still keeps CPU use bounded and predictable on low-power/fanless hardware.
+#
+# -threads 1: the same test kept failing (same wrong duration, 0.921678s)
+# even after the filter_complex fix and even with the two duplicate CI jobs
+# serialized (confirmed non-concurrent via run timestamps), which rules out
+# cross-job contention. -filter_complex_threads only bounds the filtergraph
+# scheduler; ffmpeg still defaults decoder/encoder thread pools to "auto"
+# (one thread per visible CPU) unless -threads is also set. Multi-threaded
+# decode of the crossfading inputs is the remaining, still-threaded path
+# feeding the same acrossfade+loudnorm graph, so it is the next suspect for
+# the identical ffmpeg 7.1.6 truncation bug. Pinning it to 1 removes every
+# ffmpeg-internal thread pool from this pipeline.
+FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "1", "-threads", "1"]
 SAFE = [
     "-protocol_whitelist",
     "file,pipe",
@@ -320,7 +339,7 @@ def analyze(file, force=False, cancel=None):
 
 
 def clip(m, lane, start=0):
-    return dict(
+    result = dict(
         id=uid(),
         path=m["path"],
         lane=lane,
@@ -337,6 +356,73 @@ def clip(m, lane, start=0):
         sync=False,
         lock=True,
     )
+    beat_map = m.get("beat_map") or legacy_beat_map(
+        m.get("duration", 0), m.get("bpm", 0), m.get("offset", 0),
+        m.get("confidence", 0),
+    )
+    if beat_map:
+        result["beat_map"] = validate_beat_map(beat_map, m.get("duration"))
+    return result
+
+
+def validate_beat_map(anchors, duration=None):
+    """Validate source-time/beat anchors used for grid display and editing."""
+    if not isinstance(anchors, (list, tuple)) or not 2 <= len(anchors) <= 4096:
+        raise ValueError("A beat map needs 2–4096 anchors.")
+    limit = min(86400, float(duration)) if duration is not None else 86400
+    result = []
+    for point in anchors:
+        if not isinstance(point, dict):
+            raise ValueError("Beat-map anchors must be objects.")
+        try:
+            source_time = float(point["source_time"])
+            beat = float(point["beat"])
+            confidence = float(point.get("confidence", 0))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Beat-map anchor is incomplete.") from exc
+        if (not all(map(math.isfinite, (source_time, beat, confidence)))
+                or not 0 <= source_time <= limit or abs(beat) > 1e7
+                or not 0 <= confidence <= 1):
+            raise ValueError("Beat-map anchor is outside its valid range.")
+        result.append({"source_time": source_time, "beat": beat,
+                       "confidence": confidence})
+    if any(a["source_time"] >= b["source_time"] or a["beat"] >= b["beat"]
+           for a, b in zip(result, result[1:])):
+        raise ValueError("Beat-map source times and beat positions must increase.")
+    return result
+
+
+def legacy_beat_map(duration, bpm, offset, confidence=0):
+    """Represent a legacy constant-BPM/offset grid as endpoint anchors."""
+    duration = float(duration or 0)
+    bpm = float(bpm or 0)
+    offset = float(offset or 0)
+    if (not all(map(math.isfinite, (duration, bpm, offset))) or duration <= 0
+            or bpm <= 0 or duration > 86400):
+        return []
+    return validate_beat_map([
+        {"source_time": 0, "beat": -offset * bpm / 60, "confidence": confidence},
+        {"source_time": duration, "beat": (duration - offset) * bpm / 60,
+         "confidence": confidence},
+    ], duration)
+
+
+def beat_at(anchors, source_time):
+    """Interpolate/extrapolate musical beat position at a source time."""
+    points = validate_beat_map(anchors)
+    times = [p["source_time"] for p in points]
+    i = min(max(0, int(np.searchsorted(times, source_time, side="right")) - 1), len(points)-2)
+    a, b = points[i:i+2]
+    return a["beat"] + (source_time-a["source_time"]) * (b["beat"]-a["beat"]) / (b["source_time"]-a["source_time"])
+
+
+def source_at_beat(anchors, beat):
+    """Invert a strictly increasing beat map to source time."""
+    points = validate_beat_map(anchors)
+    beats = [p["beat"] for p in points]
+    i = min(max(0, int(np.searchsorted(beats, beat, side="right")) - 1), len(points)-2)
+    a, b = points[i:i+2]
+    return a["source_time"] + (beat-a["beat"]) * (b["source_time"]-a["source_time"]) / (b["beat"]-a["beat"])
 
 
 def duration(c):
@@ -462,13 +548,31 @@ def automation_expression(points, duration, hold=False):
     return expression
 
 
-def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline=False):
+def graph(
+    clips, master=0, seek=0, stop=None, rate=44100, measure=False,
+    offline=False, preview_quality="Balanced",
+):
     args = FF.copy()
     parts = []
     labels = ""
     inputs = 0
     if rate not in (44100, 48000):
         raise ValueError("Invalid rate")
+    # Preview quality changes only the processing rate/quality of the live graph.
+    # FFmpeg still resamples to `rate` at the output; offline export never reads
+    # this preference and retains the existing high-quality Rubber Band options.
+    if offline:
+        process_rate, preview_pitchq, preview_channels = rate, "speed", "apart"
+    else:
+        profiles = {
+            "Low": (22050, "speed", "apart"),
+            "Balanced": (rate, "speed", "apart"),
+            "High": (rate, "quality", "together"),
+        }
+        try:
+            process_rate, preview_pitchq, preview_channels = profiles[preview_quality]
+        except (KeyError, TypeError):
+            raise ValueError("Invalid preview quality")
     for i, c in enumerate(clips):
         src = number(c["src"], 0, 86400)
         size = number(c["length"], 0.001, 86400)
@@ -511,22 +615,25 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline
             str(Path(c["path"]).resolve()),
         ]
         chain = [
-            f"aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo",
+            f"aformat=sample_fmts=fltp:sample_rates={process_rate}:channel_layouts=stereo",
             "asetpts=PTS-STARTPTS",
         ]
         period = sample / speed if sample else d
-        frames = max(1, round(period * rate))
+        frames = max(1, round(period * process_rate))
         if speed != 1 or pitch != 1 or sample:
             if speed != 1 or pitch != 1:
-                quality = ":channels=together:pitchq=quality" if offline else ""
+                quality = (
+                    ":channels=together:pitchq=quality" if offline else
+                    f":channels={preview_channels}:pitchq={preview_pitchq}"
+                )
                 chain.append(f"rubberband=tempo={speed}:pitch={pitch}{quality}")
             chain.append(f"apad=whole_len={frames}")
         if sample:
-            if frames > 30 * rate:
+            if frames > 30 * process_rate:
                 raise ValueError("The stretched repeat must be 30 seconds or shorter.")
-            phase_frames = round(phase * rate) % frames
+            phase_frames = round(phase * process_rate) % frames
             if not (c["fx"] or points or tone or edge or c.get("mix_in") or c.get("mix_out")):
-                skipped_frames = round(skip * rate)
+                skipped_frames = round(skip * process_rate)
                 phase_frames = (phase_frames + skipped_frames) % frames
                 d -= skip
                 start += skip
@@ -536,7 +643,7 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline
                 chain.append("areverse")
             chain += [
                 f"aloop=loop=-1:size={frames}",
-                f"atrim=start_sample={phase_frames}:end_sample={phase_frames + round(d * rate)}",
+                f"atrim=start_sample={phase_frames}:end_sample={phase_frames + round(d * process_rate)}",
                 "asetpts=N/SR/TB",
             ]
         if points:
@@ -573,10 +680,10 @@ def graph(clips, master=0, seek=0, stop=None, rate=44100, measure=False, offline
             if not c.get("mix_out"):
                 chain.append(f"afade=t=out:st={d-edge}:d={edge}")
         chain += [
-            f"atrim=start_sample={round(skip*rate)}:end_sample={round(d*rate)}",
+            f"atrim=start_sample={round(skip*process_rate)}:end_sample={round(d*process_rate)}",
             "asetpts=PTS-STARTPTS",
             f"volume={number(c['gain'],-80,24)}dB",
-            f"adelay={round(max(0,start-seek)*rate)}S:all=1",
+            f"adelay={round(max(0,start-seek)*process_rate)}S:all=1",
         ]
         parts.append(source_label + ",".join(chain) + f"[c{i}]")
         labels += f"[c{i}]"

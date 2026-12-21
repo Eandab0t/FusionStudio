@@ -2,6 +2,12 @@ name: Debian 13
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+# Push and pull_request events for the same commit can run on one limited
+# runner. Use the PR head SHA for both event types and serialize them so both
+# checks finish without competing for runner resources.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -9,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: scripts/deps.sh
+      - run: ffmpeg -version
+      - run: nproc && grep filter_complex_threads engine.py
+      - run: python3 tests/diag_crossfade2.py
+        continue-on-error: true
       - run: scripts/check.sh
       - run: scripts/build.sh
       - run: |

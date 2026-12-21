@@ -28,7 +28,7 @@ On Debian 13 (amd64), open a terminal and paste the block below. It builds a Deb
 )
 ```
 
-If you already have the Debian package, run `sudo apt install ./fusion-studio_0.1.0-alpha8_amd64.deb` from its download folder.
+For the Alpha 12 candidate, download `fusion-studio_0.1.0-alpha12_amd64.deb` from the GitHub pre-release and run `sudo apt install ./fusion-studio_0.1.0-alpha12_amd64.deb` in its download folder. Launch it from the desktop menu or run `fusion-studio`. See [Alpha 12 status and limits](docs/STATUS.md).
 
 Launch **Fusion Studio** from the desktop menu or run `fusion-studio`.
 
@@ -47,11 +47,11 @@ When an update is available, **Help → Update instructions** opens this README.
 5. Open **Gain keyframes** in the inspector for one-second fades, or double-click below a selected clip's title to add a point. Drag points to change timing or gain. Right-click a point to delete it.
 6. Use **Space** to play or pause. Save your `.fusion` project, then export to WAV, MP3, or FLAC. Projects reference source files by path.
 
-**Eco** reduces timeline redraw frequency and limits media workers. **Library** collapses the browser when you need more timeline space.
+**Eco** reduces timeline redraw frequency and limits media workers. **Settings → Performance** also lets you trade preview quality for CPU use; optional playhead audition is off by default and coalesces short preview ticks. Final export quality is unaffected. **Library** collapses the browser when you need more timeline space.
 
 ## Beat Lab sample kits
 
-Beat Lab can import and export portable `.fskit` sample kits. WAV source material is stored once by content hash, and kit metadata carries source attribution and license notes. See [Beat Lab documentation](docs/BEAT_LAB.md) for the format limits and import behavior. The Alpha 8 code contains no third-party or user-provided song recordings.
+Beat Lab can import and export portable `.fskit` sample kits and linked A–F song arrangements. Song arrangements persist with the project, support up to 32 bars, and render through the existing offline sampler. WAV source material is stored once by content hash, and kit metadata carries source attribution and license notes. See [Beat Lab documentation](docs/BEAT_LAB.md) for format and resource limits. The Alpha 8 code contains no third-party or user-provided song recordings.
 
 ## Customize the workspace
 
@@ -69,14 +69,26 @@ Automix uses whole tracks and estimated steady beats. It asks you to choose a cl
 
 **Mix → Check mix levels** renders an offline analysis of audible lanes and reports integrated LUFS and true peak after limiting. It leaves project gain and files as they are. **Mix → Tracklist** creates a copyable list of audible clip start times.
 
-## Addons
+**Mix → Album Maker** opens Album Studio. Import local audio or media referenced by a `.fusion` project, drag tracks into order, edit individual or selected metadata, crop album art, and save a reopenable `.falbum` project. Export creates tagged copies (never rewrites source files), verifies tags and embedded art, and can produce separate tracks, a gapless continuous master, M3U8/CUE files, a portable folder and ZIP. Loudness normalization and optional crossfades apply to the continuous render. **Create from arrangement…** retains the original mix-range renderer. Longer work runs in the background. See the [Album Studio guide](docs/ALBUM_MAKER.md) for format limits and workflow.
 
-Open **File → Addons** to install or remove the downloader and CPU stem separator. When a change completes, Fusion Studio can restart and restore your project, including unsaved edits.
+Independent local work can also continue together: up to two CPU-heavy jobs run concurrently (one in Eco mode), with per-task progress and cancellation in the **Jobs** area. Project replacement and restart wait for active tasks to finish. Media download and conversion jobs have their own queue in the Media workspace.
 
-Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is documented in [docs/SMART_SYNC.md](docs/SMART_SYNC.md).
+**Prefabs** is a local catalog and link-out guide for sample sources. It does not download or bundle audio. Import a lawfully obtained local file and keep its source and license information with the catalog entry. CC BY-NC sources are clearly marked as non-commercial only. See the [Prefabs source notes](docs/PREFABS.md).
+
+## Extensions
+
+Open **Extensions → Manage Extensions** to enable or disable optional tools and install or remove the verified downloader and CPU stem separator. Media Downloads and conversion stay in their own workspace. When an installation change completes, Fusion Studio can restart and restore your project, including unsaved edits.
+
+Smart Sync's reviewable whole-song Beat Sync and Pitch Sync workflow is documented in [docs/SMART_SYNC.md](docs/SMART_SYNC.md). The Alpha 9 candidate adds editable beat-map metadata; it does not yet warp audio to a variable-tempo grid. See the [Alpha 9 candidate report](docs/ALPHA9.md).
 
 - **Media downloader** fetches authorized media. The local batch converter works offline without it. See the [media guide](docs/MEDIA.md).
 - **Stem separator** installs CPU-only Demucs and verifies the HTDemucs model checksum. Allow at least 2 GiB free for setup. On low-memory devices, try **Fast** first.
+
+Fusion Studio also supports manually installed, opt-in Python UI extensions. A
+fresh profile enables none. Open **File → Addons → Open extensions folder** to
+see the user data location; review local extension code before enabling it.
+Extensions are not sandboxed. See the [extension authoring guide](docs/EXTENSIONS.md)
+for the manifest, lifecycle, API limits and a working example.
 
 ## Uninstall
 
@@ -89,12 +101,12 @@ Your music, projects, rendered stems, and optional tool data stay on disk. Remov
 ## Project documentation
 
 - [Changelog](CHANGELOG.md)
-- [Compatibility, test results, and known limits](STATUS.md)
+- [Alpha 12 status, test results, and known limits](docs/STATUS.md)
 - [Design notes and performance measurements](docs/UPGRADE.md)
 - [Roadmap](ROADMAP.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/check.sh`. Build the package with `sh scripts/build.sh`. See the [development guide](skills/fusion-studio-development/SKILL.md) for repository conventions.
+For development on Debian 13, run `sudo sh scripts/deps.sh`, then `sh scripts/check.sh`. Build the package with `sh scripts/build.sh`. Both scripts accept `PYTHON=/path/to/python`; the package launcher still targets Debian's `/usr/bin/python3`, so the builder checks that runtime's required modules too. The check script keeps a temporary home for test data and includes the selected interpreter's existing user-site packages. See the [development guide](skills/fusion-studio-development/SKILL.md) for repository conventions.
 
 ### Beat Lab
 

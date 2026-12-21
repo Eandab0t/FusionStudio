@@ -166,7 +166,7 @@ with patch.object(
     assert w.busy and w.cancelBtn.isVisible()
     w.cancelBtn.click()
     wait()
-assert w.msg.text() == "Job cancelled" and not cancelled_export.exists()
+assert w.msg.text() == "Export cancelled" and not cancelled_export.exists()
 assert w.d == project and (root / "check.fusion").read_bytes() == saved_project
 Path(paths[0]).unlink()
 w.load(str(root / "check.fusion"))

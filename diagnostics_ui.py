@@ -56,7 +56,8 @@ class Diagnostics(QDialog):
             for control in controls:
                 row.addWidget(control)
             layout.addLayout(row)
-        self.timer = QTimer(self, interval=50)
+        # 10 Hz keeps the event-loop probe useful without adding a 20 Hz GUI wakeup.
+        self.timer = QTimer(self, interval=100)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
         self.update_buttons()

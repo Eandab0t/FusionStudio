@@ -25,6 +25,10 @@ window.show()
 QTest.qWait(60)
 assert (window.width(), window.height()) == (1280, 720)
 assert window.scroll.width() > window.lib.width() + window.panel.width()
+capture = os.environ.get("FUSION_V2_CAPTURES")
+if capture:
+    Path(capture).mkdir(parents=True, exist_ok=True)
+    assert window.grab().save(str(Path(capture) / "FusionStudio-Empty-1280x720.png"))
 
 for i, name in enumerate(("Backing loop", "Lead phrase")):
     path = Path(profile.name) / f"{name}.wav"
@@ -38,9 +42,9 @@ for i, name in enumerate(("Backing loop", "Lead phrase")):
     window.d["clips"].append(item)
 window.sel = {item["id"]}
 window.refresh()
+assert window.panel.horizontalScrollBar().maximum() == 0
 window.fitTimeline()
 QTest.qWait(60)
-capture = os.environ.get("FUSION_V2_CAPTURES")
 if capture:
     for width, height in ((1280, 720), (1366, 768)):
         window.resize(width, height)
@@ -73,14 +77,18 @@ window.showBeatLab()
 lab = window.beatPage
 lab.toggle_hit(0, 0)
 lab.mode.setCurrentIndex(4)
-assert lab.arrangement_step(17) == 16
-assert lab.arrange_take("A", 16)
-assert "0:16" in lab.pattern["hits"]
+assert lab.arrangement_bar(17) == 17
+assert lab.arrange_take("A", 0, 0)
+lab.song_bars.setValue(20)
+assert lab.arrange_take("A", 18, 1)
+from song_arrangement import expand_arrangement
+song = expand_arrangement(lab.pattern)
+assert song["bars"] == 20 and "3:288" in song["hits"]
 if capture and window.devicePixelRatioF() == 1:
     QTest.qWait(30)
     assert window.grab().save(str(Path(capture) / "FusionStudio-V2-BeatLab.png"))
 lab.restore(lab.history, lab.future)
-assert "0:16" not in lab.pattern["hits"]
+assert len(lab.pattern["song_arrangement"]["blocks"]) == 1
 window.showStudio()
 assert not lab.sampler.timer.isActive()
 

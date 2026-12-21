@@ -216,10 +216,13 @@ class Sampler(QWidget):
         self.slots.currentTextChanged.connect(self.select_pattern)
         self.song = QCheckBox("Chain A–F")
         self.kit_patterns = []
+        self.kit_arrangement = None
         self.kit_pattern = QComboBox()
         self.kit_pattern.setMinimumContentsLength(14)
         self.kit_pattern.addItem("No kit patterns")
         self.kit_pattern.setEnabled(False)
+        self.kit_song = button("Load song", self.load_kit_song)
+        self.kit_song.setEnabled(False)
         controls.addWidget(row(button("Play / pause", lab.play_pause), button("Stop", lab.stop_preview),
                                self.record, self.overdub))
         controls.addWidget(row(QLabel("BPM"), button("−", lab.bpm.stepDown), lab.bpm, button("+", lab.bpm.stepUp), button("Tap", lab.tap), QLabel("Bars"), lab.bars,
@@ -237,7 +240,7 @@ class Sampler(QWidget):
                                button("Prefabs…", lambda: lab.studio.showPrefabs(self))))
         controls.addWidget(row(button("Import kit…", self.import_kit),
                                button("Export kit…", self.export_kit), self.kit_pattern,
-                               button("Load pattern", self.load_kit_pattern)))
+                               button("Load pattern", self.load_kit_pattern), self.kit_song))
         self.caption = QLabel()
         controls.addWidget(self.caption)
         self.params = {}
@@ -299,6 +302,8 @@ class Sampler(QWidget):
             self.lab.pattern.setdefault("pad_banks", {})[bank] = data["pads"]
             self.banks.setItemText("ABCDE".index(bank), f"{bank} · {data['name']}")
         self.kit_patterns = imported["patterns"]
+        self.kit_arrangement = imported.get("arrangement")
+        self.kit_song.setEnabled(bool(self.kit_arrangement))
         self.kit_pattern.clear()
         if self.kit_patterns:
             self.kit_pattern.addItems(item["name"] for item in self.kit_patterns)
@@ -320,15 +325,17 @@ class Sampler(QWidget):
             return
         pattern = self.kit_patterns[index]
         bank = pattern["bank"]
-        pads = self.lab.pattern.get("pad_banks", {}).get(bank, {})
-        numbers = sorted({event["pad"] for event in pattern["events"]})
-        if not numbers or any(str(number) not in pads for number in numbers):
+        needed = {(event.get("bank", bank), event["pad"]) for event in pattern["events"]}
+        pads_by_bank = self.lab.pattern.get("pad_banks", {})
+        if not needed or any(str(number) not in pads_by_bank.get(source_bank, {})
+                             for source_bank, number in needed):
             self.lab.note.setText("This pattern refers to pads that are not loaded.")
             return
         self.lab.stop_preview()
-        lanes = [{**pads[str(number)], "pad_id": f"{bank}:{number}"} for number in numbers]
-        lane_for_pad = {number: i for i, number in enumerate(numbers)}
-        hits = {f"{lane_for_pad[event['pad']]}:{event['step']}":
+        lane_for_pad = {key: i for i, key in enumerate(sorted(needed))}
+        lanes = [{**pads_by_bank[source_bank][str(number)], "pad_id": f"{source_bank}:{number}"}
+                 for source_bank, number in sorted(needed)]
+        hits = {f"{lane_for_pad[(event.get('bank', bank), event['pad'])]}:{event['step']}":
                 {"velocity": event["velocity"], "reverse": event.get("reverse", False)}
                 for event in pattern["events"]}
         self.lab.remember()
@@ -342,6 +349,62 @@ class Sampler(QWidget):
         self.lab.redraw()
         self.refresh()
         self.lab.note.setText(f"Loaded Beat Lab pattern: {pattern['name']}")
+
+    def load_kit_song(self):
+        if not self.kit_arrangement:
+            return
+        from song_arrangement import ensure_arrangement
+        pattern_by_slot = {item.get("slot"): item for item in self.kit_patterns if item.get("slot")}
+        referenced = {block["slot"] for block in self.kit_arrangement["blocks"]}
+        if not referenced or any(slot not in pattern_by_slot for slot in referenced):
+            self.lab.note.setText("This kit song refers to a take that is not included.")
+            return
+        bank_pad_lanes = {}
+        for slot in sorted(referenced):
+            definition = pattern_by_slot[slot]
+            for event in definition["events"]:
+                key = (event.get("bank", definition["bank"]), event["pad"])
+                if key not in bank_pad_lanes:
+                    pad = self.lab.pattern.get("pad_banks", {}).get(key[0], {}).get(str(key[1]))
+                    if not pad:
+                        self.lab.note.setText(f"Load Bank {key[0]} samples before loading this song.")
+                        return
+                    bank_pad_lanes[key] = {**pad, "pad_id": f"{key[0]}:{key[1]}"}
+        lanes = list(bank_pad_lanes.values())
+        lane_for = {key: index for index, key in enumerate(bank_pad_lanes)}
+        takes = {}
+        for slot in referenced:
+            definition = pattern_by_slot[slot]
+            hits = {}
+            for event in definition["events"]:
+                lane = lane_for[(event.get("bank", definition["bank"]), event["pad"])]
+                hits[f"{lane}:{event['step']}"] = {
+                    "velocity": event["velocity"], "reverse": event.get("reverse", False)}
+            takes[slot] = {"hits": hits, "bars": definition["bars"]}
+        active = "ABCDEF"[0]
+        if active not in takes:
+            active = sorted(takes)[0]
+        self.lab.stop_preview()
+        self.lab.remember()
+        self.lab.pattern.update(name="Imported kit song", bpm=round(pattern_by_slot[active]["bpm"]),
+                                bars=takes[active]["bars"], swing=0, meter="4/4", lanes=lanes,
+                                hits=takes.pop(active)["hits"], takes=takes, active_take=active)
+        self.lab.pattern.pop("take_ids", None)
+        self.lab.pattern.pop("song_arrangement", None)
+        song = {key: value for key, value in self.kit_arrangement.items()}
+        song["tracks"] = list(song["tracks"])
+        song["blocks"] = [dict(block) for block in song["blocks"]]
+        ensure_arrangement(self.lab.pattern)
+        ids = self.lab.pattern["take_ids"]
+        for block in song["blocks"]:
+            block["pattern_id"] = self.lab.pattern["id"]
+            block["take_id"] = ids[block["slot"]]
+        self.lab.pattern["song_arrangement"] = song
+        from song_arrangement import validate_arrangement
+        validate_arrangement(song, ids, self.lab.pattern["id"])
+        self.lab.redraw()
+        self.refresh()
+        self.lab.note.setText("Loaded reusable Beat Lab song arrangement.")
 
     def export_kit(self):
         from kitpack import export_kit
@@ -368,7 +431,15 @@ class Sampler(QWidget):
             return
         kit = dict(zip(("name", "creator", "description", "source_attribution", "license"), metadata))
         patterns = self.export_patterns()
-        self.lab.run_job(lambda: export_kit(filename, kit, banks, patterns),
+        arrangement = None
+        if self.lab.pattern.get("song_arrangement", {}).get("blocks"):
+            source = self.lab.pattern["song_arrangement"]
+            arrangement = {key: source[key] for key in
+                           ("version", "bars", "tracks", "blocks", "loop_start", "loop_end")}
+            arrangement["blocks"] = [{key: block[key] for key in
+                                       ("id", "slot", "track", "start_bar", "length_bars")}
+                                      for block in source["blocks"]]
+        self.lab.run_job(lambda: export_kit(filename, kit, banks, patterns, arrangement),
                          lambda result: self.lab.note.setText(f"Exported reusable kit: {result.name}"))
 
     def export_patterns(self):
@@ -377,17 +448,28 @@ class Sampler(QWidget):
         for index, lane in enumerate(pattern.get("lanes", [])):
             bank, _, number = lane.get("pad_id", "").partition(":")
             if bank in "ABCDE" and number.isdigit() and 0 <= int(number) < 16:
-                pads[index] = int(number)
-        events = []
-        for key, hit in pattern.get("hits", {}).items():
-            lane, step = map(int, key.split(":"))
-            if lane in pads:
-                events.append({"pad": pads[lane], "step": step,
-                               "velocity": float(hit.get("velocity", 1)),
-                               "reverse": bool(hit.get("reverse", False))})
-        return ([{"name": pattern.get("name", "Pattern"), "bpm": pattern["bpm"],
-                  "bars": pattern["bars"], "bank": self.bank, "events": events}]
-                if events else [])
+                pads[index] = (bank, int(number))
+        takes = {**pattern.get("takes", {}), pattern.get("active_take", "A"):
+                 {"hits": pattern.get("hits", {}), "bars": pattern.get("bars", 1)}}
+        patterns = []
+        for slot in SLOTS:
+            take = takes.get(slot)
+            if not take:
+                continue
+            events = []
+            for key, hit in take.get("hits", {}).items():
+                lane, step = map(int, key.split(":"))
+                if lane in pads:
+                    bank, pad = pads[lane]
+                    events.append({"pad": pad, "step": step,
+                                   "velocity": float(hit.get("velocity", 1)),
+                                   "reverse": bool(hit.get("reverse", False)),
+                                   "bank": bank})
+            if events:
+                patterns.append({"name": f"{pattern.get('name', 'Pattern')} · {slot}",
+                                 "bpm": pattern["bpm"], "bars": take["bars"],
+                                 "bank": self.bank, "slot": slot, "events": events})
+        return patterns
 
     def key_for(self, number):
         return self.lab.pattern.get("pad_keys", {}).get(str(number), KEYS[ORDER.index(number)])

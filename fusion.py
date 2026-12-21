@@ -1,14 +1,17 @@
 #!/usr/bin/python3
 import sys, time, copy, threading, os, traceback
+from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from engine import *
 import jobs
+import album_tools
 from stem_dialog import StemSeparationDialog
 from ui_design import TOKENS, icon
 from transport import Playback, Output
+from job_ui import JobsDialog
 
 
 colors = TOKENS["track_colors"]
@@ -72,10 +75,13 @@ def row(*items):
 
 def spin(a, b, v, fn=None, dec=2):
     w = QDoubleSpinBox()
+    w.setObjectName("numericReadout")
     w.setDecimals(dec)
     w.setRange(a, b)
     w.setValue(v)
     w.setKeyboardTracking(False)
+    w.setFont(QFont(TOKENS["font_mono"]))
+    w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     if fn:
         w.valueChanged.connect(fn)
     return w
@@ -163,8 +169,10 @@ class Timeline(QWidget):
         self.setAccessibleName("Mix timeline")
         self.setMouseTracking(True)
         self.hover = None
+        self.cursorDrag = None
         self.setToolTip(
-            "Click ruler to seek • Drag body to move • Drag edge to trim • Ctrl-click for multiple clips"
+            "Click or drag the ruler to move the playhead • Drag body to move • "
+            "Drag edge to trim • Ctrl-click for multiple clips"
         )
 
     def resizeGrid(self):
@@ -289,12 +297,24 @@ class Timeline(QWidget):
             if r.top() <= y <= r.bottom():
                 p.drawLine(r.left(), y, r.right(), y)
         if not w.d["clips"]:
-            p.setPen(QColor("#aab8ce"))
-            p.drawText(
-                180,
-                94,
-                "Drop a backing track here   •   Add vocals below   •   Select a clip to sync",
-            )
+            # Helpful guidance is painted only while the arrangement is empty;
+            # it adds no idle timer or animation.
+            viewport = w.scroll.viewport().rect()
+            center_x = left + max(142, viewport.width()) // 2
+            center_y = top + viewport.height() // 2
+            p.save()
+            p.setPen(QColor(TOKENS["text"]))
+            title_font = QFont(TOKENS["font_ui"], 11)
+            title_font.setWeight(QFont.DemiBold)
+            p.setFont(title_font)
+            p.drawText(center_x - 300, center_y - 8, 600, 24,
+                       Qt.AlignCenter, "DROP AUDIO TO BEGIN")
+            p.setPen(QColor(TOKENS["text_dim"]))
+            p.setFont(QFont(TOKENS["font_ui"], 9))
+            p.drawText(center_x - 340, center_y + 17, 680, 22,
+                       Qt.AlignCenter,
+                       "Place a backing track on any lane, then add vocals or other songs below.")
+            p.restore()
         for c in w.d["clips"]:
             box = self.rect(c)
             if not dirty.intersects(box.adjusted(-1, -1, 1, 1)):
@@ -569,7 +589,15 @@ class Timeline(QWidget):
                 return w.laneEdit(self.lane(e.y()))
             return
         if e.y() <= 42 + w.scroll.verticalScrollBar().value():
-            return w.seek(max(0, (e.x() - 142) / self.zoom))
+            target = max(0, (e.x() - 142) / self.zoom)
+            self.cursorDrag = {
+                "origin": e.pos(), "target": target, "moved": False,
+                "was_playing": bool(w.player),
+            }
+            w.posn = target
+            w.updateClock()
+            self.update()
+            return
         c, handle = self.hit(e.pos())
         if c:
             if e.modifiers() & Qt.ControlModifier:
@@ -586,6 +614,20 @@ class Timeline(QWidget):
 
     @diagnostic_time("drag_handler_ms", timeline=True)
     def mouseMoveEvent(self, e):
+        if self.cursorDrag is not None:
+            drag = self.cursorDrag
+            target = max(0, (e.x() - 142) / self.zoom)
+            if not drag["moved"] and abs(e.x() - drag["origin"].x()) >= 3:
+                drag["moved"] = True
+                if self.w.player:
+                    self.w.stop(False)
+            drag["target"] = target
+            self.w.posn = target
+            self.w.updateClock()
+            self.update()
+            if drag["moved"] and self.w.scrubAudioEnabled():
+                self.w.scheduleScrubPreview(target)
+            return
         if not self.drag:
             self.showHandle(*self.hit(e.pos()))
             return
@@ -636,6 +678,12 @@ class Timeline(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.cursorDrag is not None:
+            drag = self.cursorDrag
+            drag["target"] = max(0, (e.x() - 142) / self.zoom)
+            self.cursorDrag = None
+            self.w.finishCursorDrag(drag)
+            return
         if self.drag:
             old = self.drag[-1]
             self.drag = None
@@ -646,6 +694,7 @@ class Timeline(QWidget):
 class Studio(QMainWindow):
     progress = pyqtSignal(str)
     done = pyqtSignal(object)
+    jobProgress = pyqtSignal(object)
     updateResult = pyqtSignal(str, bool)
 
     def __init__(self):
@@ -661,7 +710,11 @@ class Studio(QMainWindow):
         self.posn = 0
         self.player = None
         self.beat_preview = None
-        self.busy = False
+        self._jobs = {}
+        self._job_context = threading.local()
+        self._job_cancel = threading.Event()
+        self._job_sequence = 0
+        self._job_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fusion-job")
         self.taps = []
         self.path = None
         self.dirty = False
@@ -723,7 +776,8 @@ class Studio(QMainWindow):
                     ("Save as…", lambda: self.save(True)),
                     ("Import audio…", self.pick),
                     ("Download Media…", self.showMedia),
-                    ("Addons…", self.showTools),
+                    ("Album Maker…", self.albumMaker),
+                    ("Extensions…", self.showTools),
                     ("Beat Lab…", self.showBeatLab),
                     ("Prefabs…", self.showPrefabs),
                     ("Export…", self.export),
@@ -754,6 +808,7 @@ class Studio(QMainWindow):
                 [
                     ("Automix selected library tracks…", self.autoMix),
                     ("Tracklist…", self.tracklist),
+                    ("Album Maker…", self.albumMaker),
                     ("Check mix levels…", self.mixHealth),
                     ("Transition editor", self.transitionEditor),
                     ("Mark downbeat at cursor", self.downbeat),
@@ -791,6 +846,12 @@ class Studio(QMainWindow):
                 act = group.addAction(text)
                 self.menuActions[text] = act
                 act.triggered.connect(lambda _, f=fn: f())
+        self.extensionsMenu = menu.addMenu("&Extensions")
+        from user_extensions import UserExtensionHost
+        self.userExtensionHost = UserExtensionHost(self)
+        self.restoreUserExtensions()
+        self.menuActions["Extensions hub"] = self.extensionsMenu.addAction("Manage Extensions…")
+        self.menuActions["Extensions hub"].triggered.connect(self.showTools)
         bar = self.addToolBar("Studio")
         bar.setMovable(False)
         brand = QLabel("  FUSION  /  STUDIO    ")
@@ -804,7 +865,7 @@ class Studio(QMainWindow):
             ("Studio", "studio", self.showStudio),
             ("Library", "library", self.showLibrary),
             ("Settings", "settings", self.settingsHub),
-            ("Addons", "extensions", self.showTools),
+            ("Extensions", "extensions", self.showTools),
             *((name, key, action) for key, (name, action, _) in self.ui_extensions.items()),
         ):
             control = QToolButton()
@@ -949,8 +1010,8 @@ class Studio(QMainWindow):
         ):
             scrollBar.valueChanged.connect(lambda _: self.tl.update())
         play = button("Play / Pause", self.play)
-        play.setObjectName("hot")
-        play.setIcon(icon("play"))
+        play.setObjectName("transport-play")
+        play.setIcon(icon("play", TOKENS["plum"], 18))
         stop = button("Stop", self.stop)
         stop.setIcon(icon("stop"))
         stage.addWidget(row(play, stop, self.clock, self.meter, "BPM", self.bpm))
@@ -964,13 +1025,13 @@ class Studio(QMainWindow):
         stage.addWidget(body, 1)
         body.addWidget(self.scroll)
         self.panel = QScrollArea()
-        self.panel.setMinimumWidth(160)
+        self.panel.setMinimumWidth(250)
         self.panel.setWidgetResizable(True)
         self.panel.setObjectName("inspector")
         body.addWidget(self.panel)
         self.inspectorToggle.toggled.connect(self.panel.setVisible)
         body.setChildrenCollapsible(False)
-        body.setSizes([740, 270])
+        body.setSizes([710, 300])
         body.setStretchFactor(0, 1)
         self.clipHint = QLabel()
         self.clipHint.setMinimumWidth(132)
@@ -978,11 +1039,17 @@ class Studio(QMainWindow):
         self.msg.setWordWrap(True)
         self.msg.setMaximumHeight(52)
         self.msg.setTextFormat(Qt.PlainText)
-        self.cancelBtn = button("Cancel job", lambda: self.cancel.set())
+        self.cancelBtn = button("Cancel task", self._cancelLatestJob)
         self.cancelBtn.hide()
-        layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn))
+        self.jobsBtn = button("Jobs", self.showJobs)
+        self.jobsBtn.setObjectName("action-jobs")
+        self.jobsBtn.setToolTip("View progress and cancel individual background jobs")
+        layout.addWidget(row(self.msg, self.clipHint, self.cancelBtn, self.jobsBtn))
         self.progress.connect(self.msg.setText)
         self.done.connect(self.finish)
+        self.jobProgress.connect(self._updateJobProgress)
+        self._job_history = []
+        self._job_center = None
         self.commands = {
             "Play / Pause": ("Space", self.play),
             "Split at cursor": ("S", self.cut),
@@ -1018,6 +1085,11 @@ class Studio(QMainWindow):
         QApplication.instance().focusChanged.connect(self.shortcutFocus)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.scrubTimer = QTimer(self)
+        self.scrubTimer.setSingleShot(True)
+        self.scrubTimer.setInterval(400)
+        self.scrubTimer.timeout.connect(self.scrubPreviewTick)
+        self._scrubPreviewPlaying = False
         self.output = None
         self.eco = False
         self.looping = False
@@ -1035,9 +1107,9 @@ class Studio(QMainWindow):
             if (not isinstance(panels, list) or len(panels) != 4
                     or any(type(flag) is not bool for flag in panels[:2])
                     or any(type(width) is not int for width in panels[2:])):
-                panels = [True, True, 220, 270]
+                panels = [True, True, 220, 300]
             library, inspector, left, right = panels
-            left, right = max(180, min(320, left)), max(180, min(350, right))
+            left, right = max(180, min(320, left)), max(250, min(330, right))
             self.libraryToggle.setChecked(library)
             self.toggleLibrary()
             self.inspectorToggle.setChecked(inspector)
@@ -1047,7 +1119,7 @@ class Studio(QMainWindow):
         engine.ANALYSIS_LIMIT = self.prefs.value("analysisCacheMiB", 2048, type=int)*1024**2
         profile = self.prefs.value("performanceProfile", "")
         if profile:
-            self.applyPerformance(profile)
+            self.applyPerformance(profile, update_quality=False)
         auto = self.menuActions["Check for updates automatically"]
         auto.setCheckable(True)
         auto.setChecked(self.prefs.value("autoUpdates", False, type=bool))
@@ -1367,7 +1439,8 @@ class Studio(QMainWindow):
 
     def appearanceSettings(self):
         self.settingsHub()
-        self.settingsPage.verticalScrollBar().setValue(0)
+        self.settingsPage.tabs.setCurrentIndex(0)
+        self.settingsPage.scrollToTop()
 
     def automaticUpdates(self):
         enabled = self.menuActions["Check for updates automatically"].isChecked()
@@ -1445,6 +1518,17 @@ class Studio(QMainWindow):
             self.pages.addWidget(self.settingsPage)
         self.switchPage(self.settingsPage)
 
+    def setMediaWorkerLimit(self, limit):
+        limit = max(1, min(4, int(limit)))
+        self.prefs.setValue("mediaWorkerLimit", limit)
+        self.previousWorkers = limit
+        if self._manager is not None:
+            if self.eco:
+                self._manager.pool.setMaxThreadCount(1)
+            else:
+                self._manager.slots.setValue(limit)
+                self._manager.pool.setMaxThreadCount(limit)
+
     def setCacheLimit(self, size):
         import engine
         if size == self.prefs.value("analysisCacheMiB", 2048, type=int):
@@ -1453,12 +1537,16 @@ class Studio(QMainWindow):
         engine.ANALYSIS_LIMIT = size * 1024**2
         threading.Thread(target=engine.prune_cache, daemon=True).start()
 
-    def applyPerformance(self, profile):
+    def applyPerformance(self, profile, update_quality=True):
         intervals = {"Battery Saver": 30, "Balanced": 20, "High Quality": 16}
         if profile not in intervals:
             profile = "Balanced"
         eco = profile == "Battery Saver"
         self.prefs.setValue("performanceProfile", profile)
+        if update_quality or not self.prefs.contains("previewQuality"):
+            self.setPreviewQuality({
+                "Battery Saver": "Low", "Balanced": "Balanced", "High Quality": "High"
+            }[profile])
         with QSignalBlocker(self.ecoToggle):
             self.ecoToggle.setChecked(eco)
         self.setEco(eco)
@@ -1466,6 +1554,83 @@ class Studio(QMainWindow):
         if self.settingsPage is not None:
             with QSignalBlocker(self.settingsPage.profiles):
                 self.settingsPage.profiles.setCurrentText(profile)
+            with QSignalBlocker(self.settingsPage.eco):
+                self.settingsPage.eco.setChecked(eco)
+
+    def setPreviewQuality(self, quality):
+        if quality not in ("Low", "Balanced", "High"):
+            quality = "Balanced"
+        self.prefs.setValue("previewQuality", quality)
+        if self.settingsPage is not None:
+            with QSignalBlocker(self.settingsPage.previewQualities):
+                self.settingsPage.previewQualities.setCurrentText(quality)
+            if hasattr(self.settingsPage, "qualityNote"):
+                descriptions = {
+                    "Low": "Low previews process at 22.05 kHz and upsample for playback.",
+                    "Balanced": "Balanced keeps the existing 44.1 kHz preview path.",
+                    "High": "High uses quality-focused Rubber Band settings when stretching.",
+                }
+                self.settingsPage.qualityNote.setText(
+                    descriptions[quality] + " Applies to the next preview graph; exports are unchanged."
+                )
+
+    def previewQuality(self):
+        quality = self.prefs.value("previewQuality", "Balanced")
+        return quality if quality in ("Low", "Balanced", "High") else "Balanced"
+
+    def setScrubAudio(self, enabled):
+        enabled = bool(enabled)
+        self.prefs.setValue("scrubAudio", enabled)
+        if not enabled:
+            self.scrubTimer.stop()
+            if self._scrubPreviewPlaying and self.player:
+                target = self.tl.cursorDrag["target"] if self.tl.cursorDrag else self.posn
+                self.stop(False)
+                self._scrubPreviewPlaying = False
+                self.posn = target
+                self.updateClock()
+                self.tl.update()
+
+    def scrubAudioEnabled(self):
+        return self.prefs.value("scrubAudio", False, type=bool)
+
+    def scheduleScrubPreview(self, position):
+        self._scrubTarget = position
+        if not self.scrubTimer.isActive():
+            self.scrubTimer.start()
+
+    def scrubPreviewTick(self):
+        drag = self.tl.cursorDrag
+        if drag is None or not drag["moved"] or not self.scrubAudioEnabled():
+            return
+        if self.player is not None:
+            # Never kill/relaunch an in-flight tick. Wait for it to finish first.
+            if self._scrubPreviewPlaying:
+                self.scrubTimer.start(50)
+            return
+        target = drag["target"]
+        stop_at = min(self.total(), target + 0.24)
+        if stop_at - target < 0.01:
+            return
+        self.posn = target
+        try:
+            self.launch(self.audible(), until=stop_at, live=True)
+        except ValueError:
+            return
+        self._scrubPreviewPlaying = True
+
+    def finishCursorDrag(self, drag):
+        self.scrubTimer.stop()
+        if self._scrubPreviewPlaying and self.player:
+            self.stop(False)
+        self._scrubPreviewPlaying = False
+        self.posn = drag["target"]
+        self.updateClock()
+        self.tl.update()
+        if not drag["moved"]:
+            self.seek(self.posn)
+        elif drag["was_playing"]:
+            self.play()
 
     def about(self):
         QMessageBox.about(
@@ -1646,11 +1811,13 @@ class Studio(QMainWindow):
         if on == self.eco:
             return
         self.eco = on
+        jobs.BACKGROUND.set_limit(1 if on else 2)
         if self._manager is not None:
             if on:
-                self.previousWorkers = self._manager.slots.value()
+                self.previousWorkers = self.prefs.value("mediaWorkerLimit", 2, type=int)
             self._manager.slots.setValue(1 if on else self.previousWorkers)
             self._manager.slots.setEnabled(not on)
+            self._manager.pool.setMaxThreadCount(1 if on else self.previousWorkers)
         self.tl.update()
 
     def zoom(self, f):
@@ -1773,6 +1940,8 @@ class Studio(QMainWindow):
             old.deleteLater()
         p = QWidget()
         p.setObjectName("clip-inspector")
+        p.setMinimumWidth(0)
+        p.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.panel.setWidget(p)
         l = QVBoxLayout(p)
         l.setSpacing(5)
@@ -1892,7 +2061,7 @@ class Studio(QMainWindow):
             row(
                 "Beat 1 s",
                 field("offset", 0, 86400, 3),
-                button("Use cursor", self.downbeat),
+                button("Cursor", self.downbeat, "Use playhead as downbeat"),
             )
         )
         add(
@@ -2297,44 +2466,148 @@ class Studio(QMainWindow):
                 )
             )
 
-    def job(self, fn, callback, cancellable=False):
-        if self.busy:
-            raise ValueError("Finish the current job first.")
-        self.busy = True
-        self.cancel = threading.Event()
-        self.callback = callback
-        self.cancelBtn.setVisible(cancellable)
-        self.msg.setText("Working locally…")
+    @property
+    def busy(self):
+        return bool(self._jobs)
+
+    @property
+    def cancel(self):
+        # Existing processing callbacks resolve this on the worker thread,
+        # where it is the event belonging to that exact job.
+        return getattr(self._job_context, "cancel", self._job_cancel)
+
+    def _cancelLatestJob(self):
+        for job in reversed(list(self._jobs.values())):
+            if job["cancellable"]:
+                job["cancel"].set()
+                self.msg.setText("Cancelling " + job["label"] + "…")
+                return
+
+    def _refreshJobControls(self):
+        cancellable = [j for j in self._jobs.values() if j["cancellable"]]
+        self.cancelBtn.setVisible(bool(cancellable))
+        if cancellable:
+            self.cancelBtn.setText("Cancel " + cancellable[-1]["label"])
+            self._job_cancel = cancellable[-1]["cancel"]
+        else:
+            self._job_cancel = threading.Event()
+        self.jobsBtn.setText("Jobs · " + str(len(self._jobs)))
+        self._syncJobCenter()
+
+    def _jobRecords(self):
+        records = {}
+        for key, job in self._jobs.items():
+            records[key] = {"label": job["label"], "status": job.get("status", "Queued"),
+                            "detail": job.get("detail", job.get("status", "Queued")),
+                            "progress": job.get("progress"), "cancellable": job["cancellable"]}
+        records.update({-item["key"]: item for item in self._job_history})
+        return records
+
+    def _syncJobCenter(self):
+        if self._job_center is not None:
+            self._job_center.sync(self._jobRecords(), self.cancelJob)
+
+    def showJobs(self):
+        if self._job_center is None:
+            self._job_center = JobsDialog(self)
+        self._syncJobCenter()
+        self._job_center.show()
+        self._job_center.raise_()
+        self._job_center.activateWindow()
+
+    def cancelJob(self, key):
+        task = self._jobs.get(key)
+        if task and task["cancellable"]:
+            task["status"] = "Cancelling"
+            task["detail"] = "Cancellation requested"
+            task["cancel"].set()
+            self.msg.setText("Cancelling " + task["label"] + "…")
+            self._syncJobCenter()
+
+    def _updateJobProgress(self, payload):
+        key, text = payload
+        task = self._jobs.get(key)
+        if task is None:
+            return
+        import re
+        match = re.search(r"(\d{1,3})%", text)
+        task["status"] = "Running"
+        task["detail"] = text
+        task["progress"] = min(100, int(match.group(1))) if match else None
+        self._syncJobCenter()
+
+    def _reportJobProgress(self, text):
+        key = getattr(self._job_context, "key", None)
+        if key is not None:
+            self.jobProgress.emit((key, str(text)))
+        self.progress.emit(str(text))
+
+    def job(self, fn, callback, cancellable=False, finished=None, label="task"):
+        self._job_sequence += 1
+        key = self._job_sequence
+        cancel = threading.Event()
+        self._jobs[key] = dict(cancel=cancel, callback=callback, finished=finished,
+                               cancellable=cancellable, label=label, status="Queued",
+                               progress=0, detail="Waiting for a processing slot")
+        self._refreshJobControls()
+        self.msg.setText(f"{len(self._jobs)} background task(s) • editing remains available")
 
         def worker():
+            self._job_context.cancel = cancel
+            self._job_context.key = key
             try:
-                r = fn()
+                with jobs.BACKGROUND.slot(cancel):
+                    self.jobProgress.emit((key, "Running"))
+                    result = fn()
             except Exception as exc:
-                r = exc
-            self.done.emit(r)
+                result = exc
+            finally:
+                self._job_context.cancel = None
+                self._job_context.key = None
+            self.done.emit((key, result))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._job_pool.submit(worker)
+        return key
 
-    def finish(self, r):
-        load = self.diagnostic_load
-        self.diagnostic_load = None
-        self.busy = False
-        self.cancelBtn.hide()
-        if self.cancel.is_set():
-            if self.diagnostic is not None:
-                self.diagnostic.count("editor_jobs_cancelled")
-            self.msg.setText("Job cancelled")
+    def finish(self, payload):
+        key, result = payload
+        task = self._jobs.pop(key, None)
+        if task is None:
             return
-        if isinstance(r, Exception):
-            if self.diagnostic is not None:
-                self.diagnostic.count("editor_jobs_failed")
-            self.msg.setText("Job failed")
-            QMessageBox.warning(self, "Processing failed", str(r))
-            return
-        self.msg.setText("Done")
-        self.callback(r)
-        if load and self.diagnostic is load[0]:
-            load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
+        load = self.diagnostic_load if self.diagnostic_load and self.diagnostic_load[2] == key else None
+        if load:
+            self.diagnostic_load = None
+        self._refreshJobControls()
+        try:
+            if task["cancel"].is_set():
+                status, detail = "Cancelled", "Cancelled"
+                if self.diagnostic is not None:
+                    self.diagnostic.count("editor_jobs_cancelled")
+                self.msg.setText(task["label"].capitalize() + " cancelled")
+            elif isinstance(result, Exception):
+                status, detail = "Failed", str(result).splitlines()[0][:140]
+                if self.diagnostic is not None:
+                    self.diagnostic.count("editor_jobs_failed")
+                self.msg.setText(task["label"].capitalize() + " failed")
+                QMessageBox.warning(self, "Processing failed", str(result))
+            else:
+                status, detail = "Completed", "Finished successfully"
+                task["callback"](result)
+                self.msg.setText("Done" if not self._jobs else
+                                 f"{len(self._jobs)} background task(s) still running")
+                if load and self.diagnostic is load[0]:
+                    load[0].add("project_load_with_analysis_ms", (time.perf_counter()-load[1])*1000)
+        finally:
+            self._job_history.insert(0, {"key": key, "label": task["label"],
+                                         "status": status, "detail": detail,
+                                         "progress": 100 if status == "Completed" else task.get("progress"),
+                                         "cancellable": False})
+            self._job_history = self._job_history[:8]
+            self._syncJobCenter()
+            if task["finished"]:
+                task["finished"](result)
+            if self._jobs:
+                self.msg.setText(f"{len(self._jobs)} background task(s) still running • editing available")
 
     @property
     def manager(self):
@@ -2342,9 +2615,10 @@ class Studio(QMainWindow):
             from manager import Manager
             self._manager = Manager(self)
             if self.eco:
-                self.previousWorkers = self._manager.slots.value()
+                self.previousWorkers = self.prefs.value("mediaWorkerLimit", 2, type=int)
                 self._manager.slots.setValue(1)
                 self._manager.slots.setEnabled(False)
+                self._manager.pool.setMaxThreadCount(1)
         return self._manager
 
     def register_ui_extension(self, key, name, open_view, legacy=None):
@@ -2364,17 +2638,69 @@ class Studio(QMainWindow):
 
     def setAddonEnabled(self, key, enabled):
         if key == "beatlab" and self.busy and self.beatPage is not None:
-            self.msg.setText("Finish the Beat Lab job before disabling the addon.")
+            self.msg.setText("Finish the Beat Lab job before disabling the extension.")
             return
         self.prefs.setValue(f"addons/{key}/enabled", enabled)
         self.updateExtensionNavigation()
 
+    def restoreUserExtensions(self):
+        """Restore only extensions whose exact files were explicitly approved."""
+        for key, info in self.userExtensionHost.discovered.items():
+            setting = f"userExtensions/{key}"
+            if not self.prefs.value(setting + "/enabled", False, type=bool):
+                continue
+            try:
+                current = self.userExtensionHost.fingerprint(info)
+                approved = self.prefs.value(setting + "/approvedHash", "")
+                if not approved or approved != current:
+                    self.prefs.setValue(setting + "/enabled", False)
+                    info.needs_review = True
+                    continue
+                self.userExtensionHost.enable(key)
+            except Exception as exc:
+                self.prefs.setValue(setting + "/enabled", False)
+                info.error = f"Could not restore: {type(exc).__name__}: {exc}"[:240]
+
+    def setUserExtensionEnabled(self, key, enabled):
+        info = self.userExtensionHost.discovered.get(key)
+        if not info:
+            return False
+        setting = f"userExtensions/{key}"
+        try:
+            if enabled:
+                fingerprint = self.userExtensionHost.fingerprint(info)
+                approved = self.prefs.value(setting + "/approvedHash", "")
+                if fingerprint != approved:
+                    answer = QMessageBox.warning(
+                        self, "Enable local extension?",
+                        f"{info.name} will run Python code with the same file, network, and process permissions as Fusion Studio. "
+                        "Extensions are not sandboxed. Only enable code you trust.",
+                        QMessageBox.Cancel | QMessageBox.Yes, QMessageBox.Cancel,
+                    )
+                    if answer != QMessageBox.Yes:
+                        return False
+                info.needs_review = False
+                self.userExtensionHost.enable(key)
+                fingerprint = self.userExtensionHost.fingerprint(info)
+                self.prefs.setValue(setting + "/approvedHash", fingerprint)
+                self.prefs.setValue(setting + "/enabled", True)
+            else:
+                self.userExtensionHost.disable(key)
+                self.prefs.setValue(setting + "/enabled", False)
+            if self._manager is not None:
+                self._manager.refreshUserExtensions()
+            return True
+        except Exception as exc:
+            self.prefs.setValue(setting + "/enabled", False)
+            info.error = f"Could not load: {type(exc).__name__}: {exc}"[:240]
+            if self._manager is not None:
+                self._manager.refreshUserExtensions()
+            QMessageBox.warning(self, "Extension could not be loaded", info.error)
+            return False
+
     def switchPage(self, target):
         current = self.pages.currentWidget()
         if current is self.beatFrame and current is not target:
-            if self.busy:
-                self.msg.setText("Finish or cancel the Beat Lab job before switching.")
-                return False
             self.beatPage.stop_preview()
         self.pages.setCurrentWidget(target)
         self.shortcutFocus(None, QApplication.focusWidget())
@@ -2429,7 +2755,7 @@ class Studio(QMainWindow):
 
     def showPrefabs(self, sampler=None):
         if not self.addonEnabled("prefabs"):
-            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Addons.")
+            QMessageBox.information(self, "Prefabs", "Enable the local Prefabs library in Extensions.")
             if sampler is None:
                 self.showTools()
             return
@@ -2445,11 +2771,8 @@ class Studio(QMainWindow):
 
     def showBeatLab(self):
         if not self.addonEnabled("beatlab"):
-            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Addons first.")
+            QMessageBox.information(self, "Beat Lab", "Enable Beat Lab under Extensions first.")
             self.showTools()
-            return
-        if self.busy:
-            self.msg.setText("Finish the active job before opening Beat Lab.")
             return
         if self.beatPage is not None:
             self.switchPage(self.beatFrame)
@@ -2554,7 +2877,7 @@ class Studio(QMainWindow):
             for i, p in enumerate(paths):
                 if self.cancel.is_set():
                     break
-                self.progress.emit(f"Analyzing {i+1}/{len(paths)}  •  {Path(p).name}")
+                self._reportJobProgress(f"Analyzing {i+1}/{len(paths)}  •  {Path(p).name}")
                 try:
                     results.append(analyze(p, mode == "refresh", self.cancel))
                 except Exception as e:
@@ -2616,7 +2939,8 @@ class Studio(QMainWindow):
                     "Weak pulse. Enter source BPM or tap along, then adjust First beat."
                 )
 
-        self.job(work, complete, True)
+        key = self.job(work, complete, True, label="audio analysis")
+        return key
 
     def reanalyze(self):
         paths = {i.data(0, Qt.UserRole) for i in self.lib.selectedItems()} or {
@@ -2656,7 +2980,7 @@ class Studio(QMainWindow):
 
         self.job(
             lambda: jobs.separate(
-                c["path"], mode, quality, self.cancel, self.progress.emit, reuse_cache
+                c["path"], mode, quality, self.cancel, self._reportJobProgress, reuse_cache
             ),
             ready,
             True,
@@ -2767,6 +3091,39 @@ class Studio(QMainWindow):
         dialog.resize(550, 380)
         dialog.exec_()
 
+    def albumMaker(self):
+        from album_ui import AlbumStudio
+        AlbumStudio(self).exec_()
+
+    def arrangementAlbum(self):
+        clips = self.audible()
+        total = max([end(c) for c in clips] + [0])
+        if total <= 0:
+            raise ValueError("Add an audible arrangement before opening Album Maker.")
+        from album_ui import AlbumMaker
+        dialog = AlbumMaker(total, self.selected(), self)
+        if not dialog.exec_() or not dialog.plan:
+            return
+        plan = copy.deepcopy(dialog.plan)
+        snapshot = copy.deepcopy(clips)
+        master = float(self.d["master"])
+
+        def completed(paths):
+            self.msg.setText("Album rendered • " + str(len(paths)) + " files created")
+            QMessageBox.information(self, "Album Maker", "Rendered files:\n\n" + "\n".join(paths))
+
+        self.job(
+            lambda: album_tools.render_album(
+                plan["folder"], plan["format"], plan["rate"], plan["bitrate"],
+                plan["album"], plan["artist"], plan["sections"], snapshot,
+                master, plan["tracks"], plan["continuous"], self.cancel, self._reportJobProgress,
+            ),
+            completed,
+            True,
+            label="album render",
+        )
+        self.msg.setText("Album render queued • editing and playback remain available")
+
     def mixHealth(self):
         clips = self.audible()
         total = max(map(end, clips), default=0)
@@ -2789,7 +3146,7 @@ class Studio(QMainWindow):
             )
 
         self.job(
-            lambda: jobs.mix_health(args, total, self.cancel, self.progress.emit),
+            lambda: jobs.mix_health(args, total, self.cancel, self._reportJobProgress),
             complete,
             True,
         )
@@ -2849,13 +3206,17 @@ class Studio(QMainWindow):
         }[ext]
         self.job(
             lambda: jobs.export(
-                dest, args, opts, z - a, self.cancel, self.progress.emit
+                dest, args, opts, z - a, self.cancel, self._reportJobProgress
             ),
             lambda _: self.msg.setText("Exported " + dest),
             True,
+            label="export",
         )
 
     def stop(self, reset=True):
+        self._scrubPreviewPlaying = False
+        if self.tl.cursorDrag is None or not self.scrubAudioEnabled():
+            self.scrubTimer.stop()
         self.reloadTimer.stop()
         self.timer.stop()
         self.meter.setValue(0)
@@ -2913,7 +3274,9 @@ class Studio(QMainWindow):
         if self.looping:
             until = self.bounds[1]
         self.player = Playback(
-            self.output, cs, self.d["master"], self.posn, until, self.looping or loop
+            self.output, cs, self.d["master"], self.posn, until,
+            self.looping or loop,
+            preview_quality=self.previewQuality(),
         )
         self.next_meter = 0
         self.timer.start()
@@ -2946,6 +3309,17 @@ class Studio(QMainWindow):
                 if self.player.source is not None:
                     recorder.count("audio_decoder_active_pumps")
             if not playing:
+                if self._scrubPreviewPlaying:
+                    target = (
+                        self.tl.cursorDrag["target"]
+                        if self.tl.cursorDrag is not None else self.posn
+                    )
+                    self.stop(False)
+                    self._scrubPreviewPlaying = False
+                    self.posn = target
+                    self.updateClock()
+                    self.tl.update()
+                    return
                 self.stop()
                 if self.looping and len(self.selected()) == 1:
                     self.play()
@@ -3051,6 +3425,8 @@ class Studio(QMainWindow):
                 raise ValueError("Missing synchronized tempo")
             number(c["bpm"], 0, 600)
             number(c["offset"], 0, 86400)
+            if "beat_map" in c:
+                c["beat_map"] = validate_beat_map(c["beat_map"])
             if c["path"] not in d["files"] or not 0 <= c["lane"] < 16:
                 raise ValueError("Bad clip")
             graph([c])
@@ -3072,9 +3448,9 @@ class Studio(QMainWindow):
             "Fusion Studio  •  " + (Path(path).name if path else "Untitled")
         )
         self.refresh()
-        self.add(d["files"], mode="load")
-        if load_started is not None and self.busy:
-            self.diagnostic_load = self.diagnostic, load_started
+        key = self.add(d["files"], mode="load")
+        if load_started is not None and key is not None:
+            self.diagnostic_load = self.diagnostic, load_started, key
 
     def closeEvent(self, e):
         if self._manager is not None and self._manager.active():
@@ -3128,54 +3504,73 @@ def app():
 
 
 def stylesheet(a, size=9, accent="#3D6BFF", high=False, touch=False):
-    sheet = """
-    QWidget{color:#EDEDF2;font:9pt 'DejaVu Sans'}
-    QMainWindow,QDialog,QStackedWidget,QScrollArea{background:#1B1C21}
-    QMenuBar,QToolBar,QMenu,#navRail,#inspector,QHeaderView::section{background:#202127}
-    #navRail QToolButton{background:#262730;border:1px solid transparent;padding:4px 0px;font-size:8pt}
-    #navRail QToolButton:hover,#navRail QToolButton:checked{background:#2E303A;border-left:2px solid #3D6BFF}
-    QPushButton#action-export{background:#3D6BFF;color:#FFFFFF;font-weight:bold}
-    QMenuBar::item:selected,QMenu::item:selected{background:#49405F}
-    QToolBar{spacing:5px;padding:5px;border:none}
-    QWidget#clip-inspector{background:#202127}
-    QToolButton{background:#262730;border:1px solid #383A44;padding:3px}
-    QToolButton:hover,QToolButton:focus{border-color:#3D6BFF}
-    QScrollBar:vertical{width:12px;background:#202127}
-    QScrollBar:horizontal{height:12px;background:#202127}
-    QScrollBar::handle{background:#494B58;border-radius:3px;min-height:18px;min-width:18px}
-    QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0}
-    QLabel#rackHeading{font-weight:bold;color:#E4E5EC}
-    QLabel#rackClock{font-family:DejaVu Sans Mono;font-weight:bold;color:#E4E5EC}
-    QLabel#brand{color:#A38BFF;font-weight:bold;background:#1D2027}
-    QPushButton,QComboBox,QLineEdit,QDoubleSpinBox,QHeaderView::section,#inspector QPushButton,#inspector QDoubleSpinBox{background:#292D36;border:1px solid #393E4A;border-radius:2px;padding:5px}
-    QPushButton:hover,QPushButton:focus,#inspector QPushButton:hover{border-color:#A38BFF}
-    QPushButton:checked,QPushButton#hot,#inspector QPushButton:checked{background:#A38BFF;color:#101115}
-    QCheckBox,QRadioButton{spacing:6px}
-    QCheckBox::indicator,QRadioButton::indicator{width:14px;height:14px;border:1px solid #858b9a;background:#292D36}
-    QCheckBox::indicator:hover,QRadioButton::indicator:hover{border-color:#A38BFF}
-    QCheckBox::indicator:checked,QRadioButton::indicator:checked{background:#48C3B2;border:3px solid #313748;width:10px;height:10px}
-    QCheckBox::indicator:disabled,QRadioButton::indicator:disabled{background:#31343E;border-color:#535763}
-    QCheckBox:focus,QRadioButton:focus{color:#A38BFF}
-    QTabBar::tab{background:#252935;padding:7px;border-bottom:2px solid #252935}
-    QTabBar::tab:selected{border-color:#48C3B2;background:#353344}
-    QTreeWidget{background:#16181E;alternate-background-color:#1D2027;border:none}
-    QTreeWidget::item{padding:4px} QTreeWidget::item:selected{background:#483C6B}
-    QProgressBar{background:#1D2027;text-align:center;border:1px solid #424652}
-    QProgressBar::chunk{background:#266E67}
-    QSplitter::handle{background:#343742}
-    QScrollArea{border:0} QToolTip{background:#292D36;color:white}
-    """
-    sheet = (sheet.replace("9pt", f"{size}pt").replace("#A38BFF", accent)
-             .replace("#48C3B2", "#9A6DB0").replace("#292D36", "#262730")
-             .replace("#393E4A", "#383A44").replace("#49405F", "#3C3146")
-             .replace("#483C6B", "#40324B").replace("#266E67", "#785788"))
+    canvas, panel, alt, raised = (
+        TOKENS["canvas"], TOKENS["panel"], TOKENS["panel_alt"], TOKENS["raised"]
+    )
+    border, soft = TOKENS["border"], TOKENS["border_soft"]
+    text, dim, disabled = TOKENS["text"], TOKENS["text_dim"], TOKENS["text_disabled"]
+    plum = TOKENS["plum"]
     if high:
-        sheet = sheet.replace("#EDEDF2", "#FFFFFF").replace("#383A44", "#AAB1BD")
-    sheet += "QWidget:focus { outline: 1px solid " + accent + "; }"
+        text, dim, disabled = "#FFFFFF", "#C2C6D0", "#9298A6"
+        border, soft = "#AAB1BD", "#535967"
+    sheet = f"""
+    QWidget {{ color:{text}; font:{size}pt 'DejaVu Sans'; }}
+    QMainWindow,QDialog,QStackedWidget,QScrollArea {{ background:{canvas}; }}
+    QMenuBar,QToolBar,QMenu,#navRail,#inspector {{ background:{panel}; }}
+    QMenuBar {{ border-bottom:1px solid {soft}; padding:2px 5px; }}
+    QMenuBar::item {{ padding:5px 8px; border-radius:3px; }}
+    QMenuBar::item:selected,QMenu::item:selected {{ background:{raised}; color:{text}; }}
+    QMenu {{ border:1px solid {border}; padding:4px; }}
+    QMenu::item {{ padding:5px 22px 5px 10px; }}
+    QToolBar {{ spacing:5px; padding:5px 7px; border-bottom:1px solid {soft}; }}
+    QToolBar::separator {{ width:1px; margin:3px 4px; background:{border}; }}
+    #navRail QToolButton {{ background:transparent; border:1px solid transparent; padding:5px 1px; font-size:{max(8, size-1)}pt; }}
+    #navRail QToolButton:hover {{ background:{alt}; }}
+    #navRail QToolButton:checked {{ background:{raised}; border-left:2px solid {plum}; }}
+    QPushButton,QToolButton {{ background:{alt}; border:1px solid {border}; border-radius:3px; padding:5px 8px; }}
+    QPushButton:hover,QToolButton:hover {{ background:{raised}; border-color:{dim}; }}
+    QPushButton:pressed,QToolButton:pressed {{ background:{canvas}; }}
+    QPushButton:disabled,QToolButton:disabled {{ color:{disabled}; background:{panel}; border-color:{soft}; }}
+    QPushButton:checked {{ background:{plum}; color:{canvas}; border-color:{plum}; }}
+    QPushButton#action-export,QPushButton#hot {{ background:{accent}; color:#FFFFFF; border-color:{accent}; font-weight:bold; }}
+    QPushButton#action-export:hover,QPushButton#hot:hover {{ background:{accent}; border-color:#FFFFFF; }}
+    QWidget#clip-inspector {{ background:{panel}; }}
+    QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox {{ background:{alt}; border:1px solid {border}; border-radius:3px; padding:4px 6px; selection-background-color:{accent}; }}
+    QSpinBox#numericReadout,QDoubleSpinBox#numericReadout {{ font-family:'DejaVu Sans Mono'; font-size:{max(8, size-0.5)}pt; }}
+    QComboBox:hover,QLineEdit:hover,QSpinBox:hover,QDoubleSpinBox:hover {{ border-color:{dim}; }}
+    QComboBox QAbstractItemView {{ background:{panel}; border:1px solid {border}; selection-background-color:{accent}; }}
+    QScrollBar:vertical {{ width:11px; background:{panel}; margin:1px; }}
+    QScrollBar:horizontal {{ height:11px; background:{panel}; margin:1px; }}
+    QScrollBar::handle {{ background:#494B58; border-radius:3px; min-height:22px; min-width:22px; }}
+    QScrollBar::handle:hover {{ background:{dim}; }}
+    QScrollBar::add-line,QScrollBar::sub-line {{ width:0; height:0; }}
+    QLabel#rackHeading {{ font-weight:bold; color:{text}; }}
+    QLabel#rackClock {{ font-family:'DejaVu Sans Mono'; font-weight:bold; color:{text}; }}
+    QLabel#brand {{ color:{accent}; font-weight:bold; background:{panel}; }}
+    QCheckBox,QRadioButton {{ spacing:6px; }}
+    QCheckBox::indicator,QRadioButton::indicator {{ width:14px; height:14px; border:1px solid {dim}; background:{alt}; border-radius:2px; }}
+    QCheckBox::indicator:hover,QRadioButton::indicator:hover {{ border-color:{accent}; }}
+    QCheckBox::indicator:checked,QRadioButton::indicator:checked {{ background:{plum}; border:3px solid {raised}; width:10px; height:10px; }}
+    QCheckBox::indicator:disabled,QRadioButton::indicator:disabled {{ background:{raised}; border-color:{border}; }}
+    QTabBar::tab {{ background:{alt}; padding:7px 10px; border-bottom:2px solid {alt}; }}
+    QTabBar::tab:selected {{ border-color:{accent}; background:{raised}; }}
+    QTreeWidget,QTableWidget {{ background:{canvas}; alternate-background-color:{panel}; border:1px solid {soft}; gridline-color:{soft}; }}
+    QTreeWidget::item,QTableWidget::item {{ padding:4px; }}
+    QTreeWidget::item:hover,QTableWidget::item:hover {{ background:{raised}; }}
+    QTreeWidget::item:selected,QTableWidget::item:selected {{ background:{accent}; color:#FFFFFF; }}
+    QHeaderView::section {{ background:{alt}; color:{dim}; border:0; border-right:1px solid {soft}; border-bottom:1px solid {border}; padding:5px 7px; font-weight:bold; }}
+    QProgressBar {{ background:{canvas}; text-align:center; border:1px solid {border}; border-radius:2px; }}
+    QProgressBar::chunk {{ background:{plum}; }}
+    QSlider::groove:horizontal {{ height:4px; background:{border}; border-radius:2px; }}
+    QSlider::sub-page:horizontal {{ background:{accent}; border-radius:2px; }}
+    QSlider::handle:horizontal {{ width:12px; margin:-5px 0; background:{text}; border:1px solid {border}; border-radius:6px; }}
+    QSplitter::handle {{ background:{soft}; }}
+    QSplitter::handle:hover {{ background:{accent}; }}
+    QScrollArea {{ border:0; }}
+    QToolTip {{ background:{raised}; color:{text}; border:1px solid {border}; padding:4px 6px; }}
+    """
     if touch:
-        sheet += (
-            "QPushButton,QToolButton,QComboBox,QDoubleSpinBox { min-height: 26px; }"
-        )
+        sheet += "QPushButton,QToolButton,QComboBox,QSpinBox,QDoubleSpinBox { min-height:30px; }"
     if a.styleSheet() != sheet:
         a.setStyleSheet(sheet)
 

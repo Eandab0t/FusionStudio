@@ -50,6 +50,37 @@ class KitPack(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     import_kit(self.archive, self.root / "kits")
 
+    def test_long_song_arrangement_round_trips_through_kit(self):
+        pattern = {"name": "Take A", "bank": "A", "slot": "A", "bpm": 165, "bars": 1,
+                   "events": [{"pad": 0, "step": 0, "velocity": .8, "bank": "A"}]}
+        arrangement = {"version": 1, "bars": 20, "tracks": ["Main", "Layer"],
+                       "loop_start": 2, "loop_end": 19,
+                       "blocks": [{"id": "b1", "slot": "A", "track": 0,
+                                   "start_bar": 18, "length_bars": 1}]}
+        export_kit(self.archive, {"name": "Long arrangement"},
+                   {"A": {"pads": {"0": {"name": "Loop", "voice": "Kick"}}}},
+                   [pattern], arrangement)
+        result = import_kit(self.archive, self.root / "long-kit")
+        self.assertEqual(result["arrangement"]["bars"], 20)
+        self.assertEqual(result["arrangement"]["blocks"][0]["start_bar"], 18)
+        self.assertEqual(result["patterns"][0]["slot"], "A")
+
+    def test_rejects_arrangement_missing_take_and_same_track_overlap(self):
+        pattern = {"name": "Take A", "bank": "A", "slot": "A", "bpm": 120, "bars": 1,
+                   "events": [{"pad": 0, "step": 0}]}
+        bank = {"A": {"pads": {"0": {"name": "Kick", "voice": "Kick"}}}}
+        base = {"version": 1, "bars": 2, "tracks": ["Main"], "loop_start": 0,
+                "loop_end": 2, "blocks": [
+                    {"id": "one", "slot": "A", "track": 0, "start_bar": 0, "length_bars": 1},
+                    {"id": "two", "slot": "A", "track": 0, "start_bar": 0, "length_bars": 1},
+                ]}
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            export_kit(self.archive, {"name": "Bad"}, bank, [pattern], base)
+        base["blocks"] = [{"id": "missing", "slot": "B", "track": 0,
+                           "start_bar": 0, "length_bars": 1}]
+        with self.assertRaisesRegex(ValueError, "reference"):
+            export_kit(self.archive, {"name": "Bad"}, bank, [pattern], base)
+
 
 if __name__ == "__main__":
     unittest.main()
