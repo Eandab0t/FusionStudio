@@ -16,7 +16,18 @@ NOTES = [k + s for s in ("", "m") for k in KEYS]
 # tests/test_album_studio.py::test_continuous_master_is_gapless_and_validated,
 # which caught it). Single-threaded filter execution sidesteps that bug and
 # still keeps CPU use bounded and predictable on low-power/fanless hardware.
-FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "1"]
+#
+# -threads 1: the same test kept failing (same wrong duration, 0.921678s)
+# even after the filter_complex fix and even with the two duplicate CI jobs
+# serialized (confirmed non-concurrent via run timestamps), which rules out
+# cross-job contention. -filter_complex_threads only bounds the filtergraph
+# scheduler; ffmpeg still defaults decoder/encoder thread pools to "auto"
+# (one thread per visible CPU) unless -threads is also set. Multi-threaded
+# decode of the crossfading inputs is the remaining, still-threaded path
+# feeding the same acrossfade+loudnorm graph, so it is the next suspect for
+# the identical ffmpeg 7.1.6 truncation bug. Pinning it to 1 removes every
+# ffmpeg-internal thread pool from this pipeline.
+FF = ["ffmpeg", "-nostdin", "-v", "error", "-filter_complex_threads", "1", "-threads", "1"]
 SAFE = [
     "-protocol_whitelist",
     "file,pipe",
