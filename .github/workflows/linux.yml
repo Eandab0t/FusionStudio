@@ -17,6 +17,8 @@ jobs:
       - run: scripts/deps.sh
       - run: ffmpeg -version
       - run: nproc && grep filter_complex_threads engine.py
+      - run: python3 tests/diag_crossfade2.py
+        continue-on-error: true
       - run: scripts/check.sh
       - run: scripts/build.sh
       - run: |
