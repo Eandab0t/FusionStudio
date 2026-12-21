@@ -763,6 +763,8 @@ class Studio(QMainWindow):
         self.register_ui_extension("visualizer", "Audio Visualizer", self.showVisualizer,
                                    "extensions/visualizer/enabled")
         self.register_ui_extension("prefabs", "Prefabs", self.showPrefabs, "prefabs")
+        self.register_ui_extension("prefabsonline", "Prefabs Online (Internet Archive)",
+                                   self.showPrefabsOnline)
         menu = self.menuBar()
         self.menuActions = {}
         self.checkingUpdate = False
@@ -870,10 +872,10 @@ class Studio(QMainWindow):
         ):
             control = QToolButton()
             control.setObjectName("nav-" + key)
-            control.setText({"downloads": "Media", "beatalign": "Align", "visualizer": "Visualize", "smartsync": "Sync"}.get(key, label))
+            control.setText({"downloads": "Media", "beatalign": "Align", "visualizer": "Visualize", "smartsync": "Sync", "prefabsonline": "Online"}.get(key, label))
             control.setAccessibleName(label)
             control.setToolTip(label)
-            control.setIcon(icon({"prefabs": "library", "smartsync": "beatalign"}.get(key, key)))
+            control.setIcon(icon({"prefabs": "library", "smartsync": "beatalign", "prefabsonline": "library"}.get(key, key)))
             control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             if key in ("studio", "library", "settings", "beatlab"):
@@ -2768,6 +2770,20 @@ class Studio(QMainWindow):
                 self.prefabsWindow = Prefabs(self, button, row)
             self.prefabsWindow.show()
             self.prefabsWindow.raise_()
+
+    def showPrefabsOnline(self):
+        if not self.addonEnabled("prefabsonline"):
+            QMessageBox.information(self, "Prefabs Online",
+                                    "Enable Prefabs Online (Internet Archive) in Extensions first.")
+            self.showTools()
+            return
+        from prefabs_online import PrefabsOnline
+        if self.findChild(QDialog, "prefabsOnlineDialog"):
+            return
+        dialog = PrefabsOnline(self, button, row)
+        dialog.setObjectName("prefabsOnlineDialog")
+        dialog.show()
+        dialog.raise_()
 
     def showBeatLab(self):
         if not self.addonEnabled("beatlab"):
