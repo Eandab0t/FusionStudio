@@ -1,0 +1,9 @@
+{
+  "manifest_version": 1,
+  "id": "studio-mix-view",
+  "name": "Studio Mix View",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry_point": "extension.py",
+  "description": "Optional two-deck mixing console view for a quick key/tempo glance at two tracks."
+}

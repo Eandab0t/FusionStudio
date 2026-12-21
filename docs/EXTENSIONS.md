@@ -93,3 +93,23 @@ application installation so application updates do not remove them.
 
 Extensions are a convenience interface, **not a trust boundary**. Only install
 code you trust. Review source changes before re-enabling an updated extension.
+
+## Bundled example: Studio Mix View
+
+`extensions/studio-mix-view/` in the Fusion Studio repository is a complete,
+working example extension, not an installed/enabled default. It is **off**
+until you copy its folder into your extensions directory yourself, the same
+as any other extension:
+
+```
+cp -r extensions/studio-mix-view ~/.local/share/fusion-studio/extensions/
+```
+
+Then open **File → Addons**, review it, and enable it as usual. Once enabled
+it adds one **Open Studio Mix View** action: a two-deck console for loading
+two tracks side by side and comparing their BPM and Camelot key before you
+build a transition on the Timeline. It reads files only when you choose them
+through its own "Load track…" buttons, using the same `engine.analyze()`
+ffprobe-based analysis the rest of Fusion Studio uses -- no project access,
+no private Studio internals, no new dependency. The crossfader shown is a
+layout element only; playback and mixing stay on the Timeline.
