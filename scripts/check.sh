@@ -32,6 +32,9 @@ fi
 "$PYTHON" tests/frontend_v2.py
 "$PYTHON" tests/beatlab_ui.py
 "$PYTHON" tests/mpc_ui.py
+"$PYTHON" tests/kit_status_ui.py
+"$PYTHON" tests/prefabs_online_extension.py
+"$PYTHON" tests/mic_recorder_extension.py
 "$PYTHON" tests/reliability_ui.py
 "$PYTHON" tests/diagnostics_desktop.py
 "$PYTHON" tests/reviewer_polish.py

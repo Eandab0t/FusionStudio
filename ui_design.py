@@ -68,6 +68,7 @@ _ICONS = {
     "zoom_in": '<circle cx="10" cy="10" r="6" stroke="{c}" stroke-width="2" fill="none"/><path d="M15 15l5 5M10 7v6M7 10h6" stroke="{c}" stroke-width="2" stroke-linecap="round"/>',
     "zoom_out": '<circle cx="10" cy="10" r="6" stroke="{c}" stroke-width="2" fill="none"/><path d="M15 15l5 5M7 10h6" stroke="{c}" stroke-width="2" stroke-linecap="round"/>',
     "drag": '<circle cx="9" cy="6" r="1.4" fill="{c}"/><circle cx="15" cy="6" r="1.4" fill="{c}"/><circle cx="9" cy="12" r="1.4" fill="{c}"/><circle cx="15" cy="12" r="1.4" fill="{c}"/><circle cx="9" cy="18" r="1.4" fill="{c}"/><circle cx="15" cy="18" r="1.4" fill="{c}"/>',
+    "mic": '<rect x="9" y="2" width="6" height="12" rx="3" fill="{c}"/><path d="M5 11a7 7 0 0014 0M12 18v4M8 22h8" stroke="{c}" stroke-width="2" fill="none" stroke-linecap="round"/>',
 }
 
 @lru_cache(maxsize=128)
