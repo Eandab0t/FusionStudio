@@ -285,7 +285,7 @@ def analyze(file, force=False, cancel=None):
         while raw := proc.stdout.read(4 * 120 * 1024):
             if cancel is not None and cancel.is_set():
                 proc.terminate()
-                raise ValueError("Analysis cancelled")
+                raise InterruptedError("Analysis cancelled")
             y = np.frombuffer(raw, "<f4")
             samples += len(y)
             env.extend(np.abs(y[: len(y) // 120 * 120].reshape(-1, 120)).max(axis=1))
