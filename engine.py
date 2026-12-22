@@ -338,6 +338,110 @@ def analyze(file, force=False, cancel=None):
     return data
 
 
+def quick_transition_out(d, fx, tail=2.0):
+    """Pure logic for the one-click 'Echo-out' transition: echo + fade +
+    low-pass sweep over a clip's last `tail` seconds (clamped to half the
+    clip). Returns (new_fx, gain_points, tone_points); callers own the edit."""
+    if d <= 0:
+        raise ValueError("Clip is too short for a transition.")
+    tail = min(tail, d / 2)
+    frac = round(1 - tail / d, 5)
+    new_fx = list(fx)
+    if "Echo" not in new_fx:
+        new_fx.append("Echo")
+    gain_points = sorted({0.0: 1.0, frac: 1.0, 1.0: 0.0}.items())
+    tone_points = sorted({0.0: 0.0, frac: 0.0, 1.0: 1.0}.items())
+    return new_fx, gain_points, tone_points
+
+
+def has_clip_automation(points):
+    """True if `points` (a clip's gain_points or tone_points list) holds a
+    real automation curve worth preserving -- more than one breakpoint
+    with more than one distinct value -- as opposed to the default empty
+    state or a flat line with nothing to lose. Used to decide whether
+    Quick Transition needs to confirm before replacing a clip's envelope."""
+    if not points or len(points) <= 1:
+        return False
+    values = {round(v, 6) for _, v in points}
+    return len(values) > 1
+
+
+def loudness_gain_offset(measured_lufs, target=-14.0, limit=12.0):
+    """dB to add to a clip's static gain to move it toward `target` LUFS,
+    clamped to +/-`limit` dB so one bad measurement can't silence or clip a
+    track outright."""
+    return max(-limit, min(limit, target - measured_lufs))
+
+
+def level_match_gain(current_gain, measured_lufs, measured_peak,
+                      target=-14.0, max_correction=12.0,
+                      peak_ceiling=-1.0, gain_range=(-60.0, 18.0)):
+    """Pure helper for one-click level matching: returns the final clip
+    gain to apply, plus enough detail to report the result honestly
+    instead of claiming a guarantee this function cannot make.
+
+    `measured_lufs`/`measured_peak` (dBTP, true peak) are the source
+    track's own measurement at 0 dB gain with no fx chain applied -- the
+    same baseline measure_loudness_args() always measures via clip(m, 0).
+    So a total clip gain of G dB predicts a true peak of
+    `measured_peak + G` dBTP, for a clip whose fx chain does not itself
+    change peak level (this helper does not know about fx and makes no
+    claim about one that does).
+
+    The raw correction (target - measured_lufs) is clamped to
+    +/-max_correction dB via loudness_gain_offset(), then ADDED to
+    current_gain -- never substituted for it -- so an existing manual
+    gain (or an earlier level-match click) is respected, not discarded.
+
+    If that would push the predicted true peak past `peak_ceiling`
+    (default -1 dBTP, a conventional conservative safety margin below
+    0 dBTP), gain is pulled back just enough to respect the ceiling,
+    which may mean the clip falls short of `target` LUFS -- in which
+    case `peak_limited` is True and `predicted_lufs` reports where it
+    actually lands, honestly, rather than claiming normalization.
+
+    Returns a dict:
+        gain            -- final clip gain in dB, clamped to gain_range
+        predicted_lufs  -- integrated loudness this gain is expected to produce
+        predicted_peak  -- predicted true peak (dBTP) at this gain
+        peak_limited    -- True if peak_ceiling (not the LUFS target) decided the gain
+        headroom        -- dB of true-peak headroom below peak_ceiling at this gain (can be <0
+                            only if gain_range clamping overrode the peak cap)
+    """
+    correction = loudness_gain_offset(measured_lufs, target, max_correction)
+    gain = current_gain + correction
+
+    predicted_peak = measured_peak + gain
+    peak_limited = predicted_peak > peak_ceiling
+    if peak_limited:
+        gain -= predicted_peak - peak_ceiling
+
+    low, high = gain_range
+    gain = max(low, min(high, gain))
+    # Recompute predictions from the gain actually being applied (which may
+    # have been pulled back further by the range clamp), so the numbers
+    # reported to the user are never out of sync with what was applied.
+    predicted_peak = measured_peak + gain
+    predicted_lufs = measured_lufs + (gain - current_gain)
+
+    return {
+        "gain": round(gain, 1),
+        "predicted_lufs": round(predicted_lufs, 1),
+        "predicted_peak": round(predicted_peak, 1),
+        "peak_limited": peak_limited,
+        "headroom": round(peak_ceiling - predicted_peak, 1),
+    }
+
+
+def measure_loudness_args(m):
+    """Build the ffmpeg args to measure one analyzed track's integrated
+    loudness (LUFS) and true peak, full length, via the same ebur128 graph
+    Mix Health already uses for a whole arrangement. Run with
+    jobs.mix_health(args, m["duration"], cancel, report) -> (lufs, peak)."""
+    c = clip(m, 0)
+    return graph([c], 0, stop=m["duration"], measure=True, offline=True)
+
+
 def clip(m, lane, start=0):
     result = dict(
         id=uid(),
