@@ -11,14 +11,28 @@ of Fusion Studio rather than a different app bolted on). Both are already
 loaded in the host process by the time any extension runs.
 
 This is a glance/prep tool, not a second mixing engine: it does not play
-audio and the crossfader is a layout element only, not a live control --
-actual mixing stays on the Timeline, as the single source of truth for
-playback.
+audio, and there is no crossfader here -- actual mixing stays on the
+Timeline, as the single source of truth for playback. An earlier version of
+this extension had a crossfader slider that looked interactive but did
+nothing when dragged; it has been removed outright rather than kept as a
+disabled placeholder, since this console does not mix audio and a
+non-functional control -- enabled or not -- is worse than no control.
+
+The extension host (`user_extensions.ExtensionContext`) exposes only menu
+actions and unload cleanup to extensions, not the Studio's own background-job
+infrastructure, so each Deck runs its own analysis off the GUI thread with a
+small QThreadPool worker instead of blocking the UI on `engine.analyze()`.
+Each deck tracks a token that increments on every new load; a result is
+applied only if its token still matches the deck's current token and the
+deck hasn't been closed, so a slow or failed analysis can never overwrite a
+newer one, and nothing touches a window the user has already closed.
 """
-from PyQt5.QtCore import Qt
+from pathlib import Path
+
+from PyQt5.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 from PyQt5.QtWidgets import (
     QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QSlider, QVBoxLayout, QWidget,
+    QVBoxLayout,
 )
 
 import engine
@@ -46,14 +60,44 @@ def _label(text, size=None, color=None, bold=False):
     return label
 
 
+class _AnalyzeSignals(QObject):
+    # token, path, then either the analyze() result dict or the raised
+    # Exception -- emitted from the worker's background thread, delivered
+    # on the GUI thread via Qt's queued connection.
+    done = pyqtSignal(int, str, object)
+
+
+class _AnalyzeWorker(QRunnable):
+    def __init__(self, path, token, signals):
+        super().__init__()
+        self.path = path
+        self.token = token
+        self.signals = signals
+
+    def run(self):
+        try:
+            data = engine.analyze(self.path)
+        except Exception as exc:  # ffprobe/decoding failures on a bad file
+            self.signals.done.emit(self.token, self.path, exc)
+        else:
+            self.signals.done.emit(self.token, self.path, data)
+
+
 class Deck(QFrame):
     """One loaded-or-empty track slot: a load button plus its analysis."""
+
+    on_change = None
 
     def __init__(self, title, parent=None):
         super().__init__(parent)
         self.path = None
         self.bpm = None
         self.key = None
+        self._token = 0
+        self._closed = False
+        self._pool = QThreadPool.globalInstance()
+        self._signals = _AnalyzeSignals()
+        self._signals.done.connect(self._on_analyzed)
         self.setStyleSheet(_panel_style())
         self.setMinimumWidth(260)
         layout = QVBoxLayout(self)
@@ -85,33 +129,48 @@ class Deck(QFrame):
             self.set_path(path)
 
     def set_path(self, path):
-        """Analyze a path directly (used by the file dialog and by tests)."""
-        self.status.setText("")
-        try:
-            data = engine.analyze(path)
-        except Exception as exc:  # ffprobe/decoding failures on a bad file
-            self.status.setText(f"Could not analyze this file: {exc}")
+        """Kick off analysis of `path` on a background thread (used by the
+        file dialog and by tests). Returns immediately -- the deck's
+        readouts update once analysis completes, provided this is still
+        the most recently requested load and the deck hasn't been closed
+        in the meantime; the UI stays responsive the whole time, even
+        against a slow or hung analyzer."""
+        self._token += 1
+        token = self._token
+        self.status.setText("Analyzing…")
+        worker = _AnalyzeWorker(path, token, self._signals)
+        self._pool.start(worker)
+
+    def mark_closed(self):
+        """Called when the window is closing: an analysis still in flight
+        is left to finish on its own background thread, but its result is
+        discarded instead of touching widgets that are going away."""
+        self._closed = True
+
+    def _on_analyzed(self, token, path, result):
+        if self._closed or token != self._token:
+            return  # superseded by a newer load, or the window has closed
+        if isinstance(result, Exception):
+            self.status.setText(f"Could not analyze this file: {result}")
             return
+        self.status.setText("")
         self.path = path
-        self.bpm = data.get("bpm")
-        self.key = data.get("key")
-        from pathlib import Path
+        self.bpm = result.get("bpm")
+        self.key = result.get("key")
         self.name.setText(Path(path).name)
         self.bpm_label.setText(f"BPM {self.bpm:.1f}" if self.bpm else "BPM —")
         self.key_label.setText(f"Key {engine.camelot(self.key)}" if self.key else "Key —")
-        duration = data.get("duration") or 0
+        duration = result.get("duration") or 0
         self.duration_label.setText(f"{int(duration // 60)}:{int(duration % 60):02d}")
         if self.on_change:
             self.on_change()
-
-    on_change = None
 
 
 class StudioMixView(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Studio Mix View")
-        self.resize(760, 360)
+        self.resize(760, 320)
         self.setStyleSheet(f"background:{T['canvas']};")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(T["space_lg"], T["space_lg"], T["space_lg"], T["space_lg"])
@@ -131,17 +190,8 @@ class StudioMixView(QDialog):
         decks.addWidget(self.deck_b)
         outer.addLayout(decks, 1)
 
-        fader_row = QHBoxLayout()
-        fader_row.addWidget(_label("A", color=T["text_dim"]))
-        self.crossfader = QSlider(Qt.Horizontal)
-        self.crossfader.setRange(0, 100)
-        self.crossfader.setValue(50)
-        self.crossfader.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        fader_row.addWidget(self.crossfader, 1)
-        fader_row.addWidget(_label("B", color=T["text_dim"]))
-        outer.addLayout(fader_row)
         outer.addWidget(_label(
-            "Layout preview only -- play and mix on the Timeline.",
+            "Mixing happens on the Timeline, not here -- this is a comparison view only.",
             size=T["size_small"], color=T["text_disabled"],
         ))
 
@@ -160,6 +210,11 @@ class StudioMixView(QDialog):
             f"color:{color};font-family:'{T['font_ui']}';font-size:{T['size_body']}pt;"
             "font-weight:600;background:transparent;border:none;"
         )
+
+    def closeEvent(self, event):
+        self.deck_a.mark_closed()
+        self.deck_b.mark_closed()
+        super().closeEvent(event)
 
 
 def register(context):
