@@ -13,7 +13,9 @@ The baseline is main commit `eb2285c`. The current split of responsibilities is 
 
 ## Project migration and rollback
 
-Project schema 2 preserves all version 1 fields, including unknown extension data and source references. Opening a legacy file migrates it in memory. On the first explicit save over that file, Fusion Studio preserves the original bytes beside it as `.fusion.v1-backup` before atomically replacing the project. Save As leaves the original independently accessible. If saving fails, Fusion Studio keeps the original project intact. Older builds can reopen the backup after copying it to a filename ending in `.fusion`. Updates do not delete media.
+Project schema 2 preserves all version 1 fields, including unknown extension data and source references. Opening a legacy file migrates it in memory. On the first explicit save over that file, Fusion Studio preserves the original bytes beside it as `.fusion.v1-backup` before atomically replacing the project. If the filesystem does not support hard links, Fusion Studio copies the original bytes to the backup through a temporary file first. Save As leaves the original independently accessible. If saving fails, Fusion Studio keeps the original project intact. Older builds can reopen the backup after copying it to a filename ending in `.fusion`. Updates do not delete media.
+
+Relinking an unavailable library row to a replacement keeps the library entry valid. This includes relinking to a restored file at its original path and relinking a looped Sample Mode clip to a replacement that covers the source repeat but is shorter than the timeline clip. Relinking checks only the source audio the clip uses. A replacement that is too short shows a warning and leaves the project unchanged. Creating or opening a project clears the clip clipboard, and Paste rejects clips whose source file is not in the current project. This prevents clips with no library row or loaded media.
 
 To roll the package back, build commit `eb2285c` and reinstall its Debian package. Before switching versions, save your current work separately. Do not overwrite the v1 backup with a v2 project.
 

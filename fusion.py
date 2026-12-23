@@ -707,6 +707,7 @@ class Studio(QMainWindow):
         self.sel = set()
         self.undo = []
         self.redo = []
+        self.copied = []
         self.posn = 0
         self.player = None
         self.beat_preview = None
@@ -2464,6 +2465,9 @@ class Studio(QMainWindow):
         cs = copy.deepcopy(getattr(self, "copied", []))
         if not cs:
             return
+        if any(c["path"] not in self.d["files"] or c["path"] not in self.media for c in cs):
+            self.msg.setText("Copied clips are not in this project. Import the audio again.")
+            return
         delta = (self.posn if t is None else t) - min(c["start"] for c in cs)
         for c in cs:
             c.update(id=uid(), start=max(0, c["start"] + delta))
@@ -2988,6 +2992,22 @@ class Studio(QMainWindow):
 
         def complete(result):
             ms, errors = result
+            if replace:
+                needed = max(
+                    (
+                        c["src"] + (c.get("sample") or c["length"])
+                        for c in self.d["clips"]
+                        if c["path"] == replace
+                    ),
+                    default=0,
+                )
+                if any(needed > m["duration"] + 0.01 for m in ms):
+                    QMessageBox.warning(
+                        self,
+                        "Replacement is too short",
+                        "Choose a file that covers the source audio used by the clip.",
+                    )
+                    return
             for m in ms:
                 self.media[m["path"]] = m
 
@@ -3019,10 +3039,9 @@ class Studio(QMainWindow):
                     elif replace:
                         for c in self.d["clips"]:
                             if c["path"] == replace:
-                                if c["src"] + c["length"] > m["duration"] + 0.01:
-                                    raise ValueError("Replacement is too short.")
                                 c["path"] = p
-                        self.d["files"].remove(replace)
+                        if p != replace and replace in self.d["files"]:
+                            self.d["files"].remove(replace)
                 if ids:
                     self.sel = ids
 
@@ -3542,6 +3561,7 @@ class Studio(QMainWindow):
         self.undo = []
         self.redo = []
         self.sel = set()
+        self.copied = []
         self.dirty = path == self.recovery
         self.path = None if self.dirty else path
         if not self.dirty:
