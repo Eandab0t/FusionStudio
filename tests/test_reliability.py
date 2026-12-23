@@ -1,3 +1,4 @@
+import errno
 import json
 import shutil
 import tempfile
@@ -52,6 +53,45 @@ class Reliability(unittest.TestCase):
             engine.save_project(old, project)
             self.assertEqual(json.loads(old.read_text()), project)
             self.assertEqual(old.with_name(old.name + ".v1-backup").read_text(), original)
+
+    def test_v1_backup_falls_back_to_copy_without_hard_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = Path(directory) / "mix.fusion"
+            source = {"version": 1, "clips": [{"start": 12.5}]}
+            original = json.dumps(source)
+            old.write_text(original)
+            project = engine.migrate_project(source)
+            with patch.object(
+                engine.os,
+                "link",
+                side_effect=OSError(errno.EOPNOTSUPP, "Operation not supported"),
+            ):
+                engine.save_project(old, project)
+            self.assertEqual(json.loads(old.read_text()), project)
+            backup = old.with_name(old.name + ".v1-backup")
+            self.assertEqual(backup.read_text(), original)
+            self.assertEqual(
+                sorted(path.name for path in old.parent.iterdir()),
+                ["mix.fusion", "mix.fusion.v1-backup"],
+            )
+
+    def test_failed_v1_backup_copy_keeps_original_and_leaves_no_partial_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = Path(directory) / "mix.fusion"
+            source = {"version": 1, "clips": [{"start": 12.5}]}
+            original = json.dumps(source)
+            old.write_text(original)
+            project = engine.migrate_project(source)
+            with patch.object(
+                engine.os,
+                "link",
+                side_effect=OSError(errno.EOPNOTSUPP, "Operation not supported"),
+            ), patch.object(engine.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    engine.save_project(old, project)
+            self.assertEqual(old.read_text(), original)
+            self.assertFalse(old.with_name(old.name + ".v1-backup").exists())
+            self.assertEqual([path.name for path in old.parent.iterdir()], ["mix.fusion"])
 
     def test_downloader_never_shows_raw_credentials(self):
         title, action = failure_advice(ValueError("HTTP error 429 https://example.org/?token=sensitive"))
