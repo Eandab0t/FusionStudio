@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import math
 import re
 import shutil
 import tempfile
@@ -456,9 +457,36 @@ def _export_album_files(album_data, destination, cancel, report, make_zip=False,
                     jobs.export(intermediate, input_graph, _encoder("wav", 320), duration, cancel, report)
                     if cancel.is_set():
                         raise InterruptedError("Cancelled")
+                    measurement_graph = FF.copy() + [
+                        "-v", "info", "-i", str(intermediate),
+                        "-af", "loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json",
+                        "-f", "null", "-",
+                    ]
+                    summary = jobs.run(measurement_graph, cancel, report, read_summary=True)
+                    left, right = summary.rfind("{"), summary.rfind("}")
+                    if left < 0 or right <= left:
+                        raise ValueError("FFmpeg did not return loudness measurements.")
+                    measurements = json.loads(summary[left:right + 1])
+                    measured = {key: float(measurements[name]) for key, name in (
+                        ("i", "input_i"), ("tp", "input_tp"),
+                        ("lra", "input_lra"), ("threshold", "input_thresh"),
+                    )}
+                    if not all(math.isfinite(value) for value in measured.values()):
+                        raise ValueError("The continuous master is too quiet to normalize safely.")
+                    # Keep linear normalization eligible and preserve true-peak
+                    # headroom. Dynamic loudnorm is unstable on short files in
+                    # FFmpeg 7 and can shorten the output.
+                    target_i = min(-14.0, measured["i"] - 1.0 - measured["tp"])
+                    target_lra = max(11.0, measured["lra"])
+                    linear = (
+                        f"loudnorm=I={target_i:.3f}:TP=-1.0:LRA={target_lra:.3f}:"
+                        f"measured_I={measured['i']:.6f}:measured_TP={measured['tp']:.6f}:"
+                        f"measured_LRA={measured['lra']:.6f}:"
+                        f"measured_thresh={measured['threshold']:.6f}:offset=0:linear=true"
+                    )
                     normalized_graph = FF.copy() + [
                         "-i", str(intermediate), "-map", "0:a:0",
-                        "-af", "loudnorm=I=-14:TP=-1.0:LRA=11", "-ar", "44100",
+                        "-af", linear, "-ar", "44100",
                     ]
                     jobs.export(master, normalized_graph, _encoder(master_format, 320),
                                 duration, cancel, report)

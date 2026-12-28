@@ -49,10 +49,24 @@ def run_once(tmp, a, b, index):
         "-map", "[out]", "-ar", "44100", str(intermediate),
     ]
     sp.check_call(command)
+    measurement = sp.check_output([
+        "ffmpeg", "-nostdin", "-v", "info", "-threads", "1",
+        "-i", str(intermediate), "-af",
+        "loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json", "-f", "null", "-",
+    ], stderr=sp.STDOUT, text=True)
+    stats = json.loads(measurement[measurement.rfind("{"):measurement.rfind("}") + 1])
+    input_i, input_tp = float(stats["input_i"]), float(stats["input_tp"])
+    input_lra, threshold = float(stats["input_lra"]), float(stats["input_thresh"])
+    target_i = min(-14.0, input_i - 1.0 - input_tp)
+    target_lra = max(11.0, input_lra)
+    linear = (f"loudnorm=I={target_i:.3f}:TP=-1.0:LRA={target_lra:.3f}:"
+              f"measured_I={input_i:.6f}:measured_TP={input_tp:.6f}:"
+              f"measured_LRA={input_lra:.6f}:measured_thresh={threshold:.6f}:"
+              "offset=0:linear=true")
     sp.check_call([
         "ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1",
-        "-i", str(intermediate), "-map", "0:a:0",
-        "-af", "loudnorm=I=-14:TP=-1.0:LRA=11", "-ar", "44100", str(out),
+        "-i", str(intermediate), "-map", "0:a:0", "-af", linear,
+        "-ar", "44100", str(out),
     ])
     return ffprobe_duration(out)
 
