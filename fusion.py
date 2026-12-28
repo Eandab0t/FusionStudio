@@ -1918,7 +1918,7 @@ class Studio(QMainWindow):
                 m = self.media.get(path)
                 fields = (
                     [
-                        m["title"],
+                        Path(path).name,
                         m["artist"],
                         clock(m["duration"]),
                         str(m["bpm"] or "Tap BPM"),
@@ -1935,6 +1935,8 @@ class Studio(QMainWindow):
                     else [Path(path).name] + [""] * 6 + ["Unavailable"]
                 )
                 it = QTreeWidgetItem(fields)
+                if m and m.get("title") and m["title"] != Path(path).name:
+                    it.setToolTip(0, f"Embedded title: {m['title']}")
                 it.setData(0, Qt.UserRole, path)
                 self.lib.addTopLevelItem(it)
             self.filter()
