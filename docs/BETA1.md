@@ -5,7 +5,6 @@ This candidate is built from the current `main` line for Debian 13 amd64.
 ## Changes in this candidate
 
 - A user-cancelled media analysis is now reported as Cancelled in Media Manager, including analysis paths that raise `ValueError` on cancellation.
-- Continuous album exports reset each input's timestamps before crossfade and loudness processing to prevent malformed durations from timestamp-origin differences.
 - The Debian package name, diagnostics report version, and installed release notes identify the same beta build.
 - Includes all current Fusion Studio timeline, Beat Lab, album, extension, media manager, recovery, and project features from the base commit.
 

@@ -423,7 +423,7 @@ def _export_album_files(album_data, destination, cancel, report, make_zip=False,
                     command.extend(["-i", str(source)])
                 chain = []
                 for i in range(len(inputs)):
-                    chain.append(f"[{i}:a:0]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
+                    chain.append(f"[{i}:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
                 if crossfade:
                     last = "a0"
                     for i in range(1, len(inputs)):

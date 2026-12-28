@@ -42,8 +42,8 @@ def run_once(tmp, a, b, index):
         "-filter_complex_threads", "1", "-threads", "1",
         "-i", str(a), "-i", str(b),
         "-filter_complex",
-        "[0:a:0]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a0];"
-        "[1:a:0]asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a1];"
+        "[0:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a0];"
+        "[1:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a1];"
         "[a0][a1]acrossfade=d=0.100:c1=qsin:c2=qsin[x1];"
         "[x1]anull[out];[out]loudnorm=I=-14:TP=-1.0:LRA=11[normalized]",
         "-map", "[normalized]", "-ar", "44100", str(out),
