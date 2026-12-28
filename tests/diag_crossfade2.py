@@ -37,6 +37,7 @@ def make_sine(path, duration):
 
 def run_once(tmp, a, b, index):
     out = tmp / f"out{index}.flac"
+    intermediate = tmp / f"pre-normalized{index}.wav"
     command = [
         "ffmpeg", "-nostdin", "-v", "error", "-y",
         "-filter_complex_threads", "1", "-threads", "1",
@@ -44,11 +45,15 @@ def run_once(tmp, a, b, index):
         "-filter_complex",
         "[0:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a0];"
         "[1:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a1];"
-        "[a0][a1]acrossfade=d=0.100:c1=qsin:c2=qsin[x1];"
-        "[x1]anull[out];[out]loudnorm=I=-14:TP=-1.0:LRA=11[normalized]",
-        "-map", "[normalized]", "-ar", "44100", str(out),
+        "[a0][a1]acrossfade=d=0.100:c1=qsin:c2=qsin[x1];[x1]anull[out]",
+        "-map", "[out]", "-ar", "44100", str(intermediate),
     ]
     sp.check_call(command)
+    sp.check_call([
+        "ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1",
+        "-i", str(intermediate), "-map", "0:a:0",
+        "-af", "loudnorm=I=-14:TP=-1.0:LRA=11", "-ar", "44100", str(out),
+    ])
     return ffprobe_duration(out)
 
 
