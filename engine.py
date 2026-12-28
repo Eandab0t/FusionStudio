@@ -86,6 +86,20 @@ def migrate_project(data):
     return {**data, "version": 2}
 
 
+def _copy_backup(path, backup):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(path.read_bytes())
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, backup)
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+
+
 def save_project(path, data):
     path = Path(path)
     if path.is_file():
@@ -96,7 +110,12 @@ def save_project(path, data):
         if old.get("version") == 1:
             backup = path.with_name(path.name + ".v1-backup")
             if not backup.exists():
-                os.link(path, backup)
+                try:
+                    os.link(path, backup)
+                except FileExistsError:
+                    pass
+                except OSError:
+                    _copy_backup(path, backup)
     atomic(path, data)
 
 

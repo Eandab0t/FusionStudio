@@ -95,7 +95,10 @@ w.load(str(root / "check.fusion"))
 wait()
 assert len(w.d["clips"]) == 4
 w.play()
-QTest.qWait(500)
+for _ in range(100):
+    QTest.qWait(50)
+    if w.player and w.player.running and w.player.sent > 0:
+        break
 assert w.player and w.player.running and w.player.sent>0, w.msg.text()
 w.seek(0.25)
 QTest.qWait(400)
