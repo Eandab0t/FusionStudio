@@ -118,6 +118,11 @@ class Worker(QRunnable):
                     value = backend.execute(j["src"], j["remote"], j["opt"], ev, report)
             m.endJob.emit(k, value)
         except Exception as exc:
+            # Some cancellable operations (notably media analysis) report
+            # cancellation as ValueError. The Manager UI treats
+            # InterruptedError as the cancellation contract.
+            if ev.is_set() and not isinstance(exc, InterruptedError):
+                exc = InterruptedError(str(exc) or "Media job cancelled")
             m.endJob.emit(k, exc)
 
 
