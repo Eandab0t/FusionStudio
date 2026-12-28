@@ -2,6 +2,7 @@
 
 - Prepare the first beta package from current main.
 - Report cancelled media analysis as Cancelled in the Media Manager instead of Failed.
+- Reset source timestamps before continuous album crossfade and loudness processing to stabilize output duration.
 - Keep the Debian package version, diagnostics report version, and installed release notes aligned.
 - Beta candidate verification is through the Debian 13 GitHub Actions build; hardware behavior still needs user testing.
 
