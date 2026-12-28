@@ -17,7 +17,7 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/DEBIAN" "$root/usr/share/fusion-studio" "$root/usr/bin" "$root/usr/share/doc/fusion-studio"
 cat > "$root/DEBIAN/control" <<END
 Package: fusion-studio
-Version: 0.1.0~alpha12
+Version: 0.1.0~beta1
 Architecture: amd64
 Section: sound
 Priority: optional
@@ -40,9 +40,9 @@ for size in 16 32 256; do
 done
 install -m644 README.md THIRD_PARTY_NOTICES.md "$root/usr/share/doc/fusion-studio/"
 install -m644 docs/ALBUM_MAKER.md "$root/usr/share/doc/fusion-studio/ALBUM_STUDIO.md"
-install -m644 docs/ALPHA12.md "$root/usr/share/doc/fusion-studio/ALPHA12.md"
+install -m644 docs/BETA1.md "$root/usr/share/doc/fusion-studio/BETA1.md"
 install -m644 docs/STATUS.md "$root/usr/share/doc/fusion-studio/STATUS.md"
 install -m644 docs/PREFABS.md "$root/usr/share/doc/fusion-studio/PREFABS.md"
 install -m644 LICENSE "$root/usr/share/doc/fusion-studio/copyright"
 find "$root" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-alpha12_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$root" fusion-studio_0.1.0-beta1_amd64.deb
