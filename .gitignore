@@ -4,3 +4,9 @@ __pycache__/
 *.fusion
 *.deb
 *.fskit
+
+# Local credentials and agent permission overrides
+.env
+.env.*
+!.env.example
+**/.claude/settings.local.json
